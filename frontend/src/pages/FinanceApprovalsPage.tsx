@@ -174,6 +174,7 @@ export default function FinanceApprovalsPage() {
 
       {detail && (
         <DetailModal r={detail} me={me} onClose={() => setDetail(null)} onPay={() => setPayFor(detail)} onError={setError}
+          onDeleted={async (no) => { setDetail(null); flash(`${no} deleted`); await load(); }}
           onChanged={async (r, msg) => { if (msg) flash(msg); setDetail(r); await refreshAfter(r); }} />
       )}
       {payFor && (
@@ -389,20 +390,37 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   }, [reqs, q, fStatus, fPaid, fType, fWith, from, to, sortK, dir]);
 
   const canApprove = (r: Req) => me.partnerUserId != null && pendingWith(r).some((a) => a.partnerUserId === me.partnerUserId);
-  const selectable = rows.filter(canApprove);
+  // Partners tick requests to approve them together; the admin can also tick any request to delete it
+  const canSelect = (r: Req) => canApprove(r) || me.admin;
+  const selectable = rows.filter(canSelect);
+  const toApprove = [...sel].filter((id) => { const r = reqs.find((x) => x.id === id); return !!r && canApprove(r); });
   const sorter = (k: string, label: string, right = false) => (
     <th onClick={() => { setDir(sortK === k ? -dir : 1); setSortK(k); }} className={`px-3 py-2 cursor-pointer select-none hover:text-blue-700 whitespace-nowrap ${right ? "text-right" : "text-left"}`}>
       {label} {sortK === k ? (dir > 0 ? "▲" : "▼") : "↕"}
     </th>
   );
   const approveSelected = async () => {
-    if (!sel.size || !confirm(`Approve ${sel.size} selected request${sel.size === 1 ? "" : "s"}?`)) return;
+    if (!toApprove.length || !confirm(`Approve ${toApprove.length} selected request${toApprove.length === 1 ? "" : "s"}?`)) return;
     setBusy(true);
     try {
-      const r = (await api.post<{ approved: number; skipped: string[] }>("/finance-approvals/approve-many", { ids: [...sel] })).data;
+      const r = (await api.post<{ approved: number; skipped: string[] }>("/finance-approvals/approve-many", { ids: toApprove })).data;
       setSel(new Set());
       if (r.skipped.length) onError("Not approved: " + r.skipped.join("; "));
       await onDone(`${r.approved} approved`);
+    } catch (e) { onError(errOf(e)); }
+    setBusy(false);
+  };
+  const deleteSelected = async () => {
+    const chosen = reqs.filter((r) => sel.has(r.id));
+    if (!chosen.length) return;
+    const paid = chosen.filter((r) => r.payments.length).length;
+    if (!confirm(`Permanently delete ${chosen.length} request${chosen.length === 1 ? "" : "s"} (${chosen.map((r) => r.requestNo).join(", ")})?\n\n`
+      + `Their approvals, ${paid ? `payments (${paid} with payments), ` : ""}history and attached bills are deleted too. This can't be undone.`)) return;
+    setBusy(true);
+    try {
+      const r = (await api.post<{ deleted: string[] }>("/finance-approvals/delete-many", { ids: chosen.map((x) => x.id) })).data;
+      setSel(new Set());
+      await onDone(`Deleted ${r.deleted.join(", ")}`);
     } catch (e) { onError(errOf(e)); }
     setBusy(false);
   };
@@ -451,7 +469,9 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         <div className="fixed sm:static bottom-0 inset-x-0 z-50 bg-blue-50 border-t sm:border border-blue-200 sm:rounded-xl px-3 py-3 sm:py-2 text-sm flex items-center gap-2 shadow-lg sm:shadow-none">
           <span>{sel.size} selected</span>
           <button onClick={() => setSel(new Set())} className="text-blue-700 hover:underline text-xs">Clear</button>
-          <button onClick={() => void approveSelected()} disabled={busy} className="ml-auto px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50">✓ Approve selected</button>
+          <span className="ml-auto" />
+          {me.admin && <button onClick={() => void deleteSelected()} disabled={busy} className="px-3 py-1.5 rounded-lg border border-red-400 text-red-700 bg-white font-semibold disabled:opacity-50">🗑 Delete</button>}
+          {toApprove.length > 0 && <button onClick={() => void approveSelected()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50">✓ Approve{toApprove.length !== sel.size ? ` ${toApprove.length}` : ""}</button>}
         </div>
       )}
       {/* Phones: one card per request */}
@@ -459,12 +479,12 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         {selectable.length > 0 && (
           <label className="flex items-center gap-2 text-sm text-gray-600 px-1">
             <input type="checkbox" className="w-5 h-5" checked={selectable.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} />
-            Select all I can approve ({selectable.length})
+            {me.admin ? `Select all (${selectable.length})` : `Select all I can approve (${selectable.length})`}
           </label>
         )}
         {rows.map((r) => (
           <div key={r.id} onClick={() => onOpen(r.id)} className="bg-white rounded-xl shadow-sm p-3 active:bg-blue-50 flex gap-3">
-            {canApprove(r) && (
+            {canSelect(r) && (
               <input type="checkbox" className="w-5 h-5 mt-1 shrink-0" checked={sel.has(r.id)} onClick={(e) => e.stopPropagation()}
                 onChange={(e) => { const s2 = new Set(sel); if (e.target.checked) s2.add(r.id); else s2.delete(r.id); setSel(s2); }} />
             )}
@@ -495,7 +515,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
             <tr>
               {selectable.length > 0 && (
                 <th className="px-3 py-2 w-8"><input type="checkbox" checked={selectable.length > 0 && selectable.every((r) => sel.has(r.id))}
-                  onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title="Select all you can approve" /></th>
+                  onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title={me.admin ? "Select all" : "Select all you can approve"} /></th>
               )}
               {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("amt", "Amount", true)}
               <th className="text-left px-3 py-2">Approvals</th>{sorter("status", "Approval")}{sorter("paid", "Payment")}
@@ -506,7 +526,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
               <tr key={r.id} className="border-t hover:bg-blue-50/40 cursor-pointer align-top" onClick={() => onOpen(r.id)}>
                 {selectable.length > 0 && (
                   <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                    {canApprove(r) && <input type="checkbox" checked={sel.has(r.id)} onChange={(e) => { const s = new Set(sel); if (e.target.checked) s.add(r.id); else s.delete(r.id); setSel(s); }} />}
+                    {canSelect(r) && <input type="checkbox" checked={sel.has(r.id)} onChange={(e) => { const s = new Set(sel); if (e.target.checked) s.add(r.id); else s.delete(r.id); setSel(s); }} />}
                   </td>
                 )}
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</td>
@@ -960,8 +980,9 @@ function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () 
 
 /* ---------------------------------------------------------------- detail */
 
-function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
-  r: Req; me: Me; onClose: () => void; onPay: () => void; onChanged: (r: Req, msg?: string) => Promise<void>; onError: (e: string) => void;
+function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
+  r: Req; me: Me; onClose: () => void; onPay: () => void; onChanged: (r: Req, msg?: string) => Promise<void>;
+  onDeleted: (requestNo: string) => Promise<void>; onError: (e: string) => void;
 }) {
   const [remarks, setRemarks] = useState("");
   const [comment, setComment] = useState("");
@@ -1000,6 +1021,12 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
     if (file.size > 15 * 1024 * 1024) { onError("The attachment is larger than 15 MB"); return; }
     const fd = new FormData(); fd.append("file", file);
     await act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data, "Attachment added");
+  };
+  const deleteRequest = async () => {
+    if (!confirm(`Permanently delete ${r.requestNo} (${inr(r.amount)} to ${r.paidTo})?\n\nIts approvals, ${r.payments.length ? `${r.payments.length} payment(s), ` : ""}history and attached bill are deleted too. This can't be undone.`)) return;
+    setBusy(true);
+    try { await api.delete(`/finance-approvals/${r.id}`); await onDeleted(r.requestNo); }
+    catch (e) { onError(errOf(e)); setBusy(false); }
   };
   const removePayment = async (p: Payment) => {
     if (!confirm(`Remove the payment of ${inr(p.amount)} dated ${formatDate(p.paidOn)} (${p.reference})? It stays in the history.`)) return;
@@ -1107,6 +1134,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
             </div>
             {canWithdraw && <button disabled={busy} onClick={() => { if (confirm(`Withdraw ${r.requestNo}? It will no longer go for approval.`)) void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/withdraw`)).data, "Request withdrawn"); }}
               className="mt-3 px-3 py-1.5 text-xs rounded-lg border border-gray-300 text-gray-700">Withdraw request</button>}
+            {me.admin && <button disabled={busy} onClick={() => void deleteRequest()} className="mt-3 ml-2 px-3 py-2 sm:py-1.5 text-xs rounded-lg border border-red-400 text-red-700 disabled:opacity-50">🗑 Delete request</button>}
           </div>
           <div>
             <h3 className="font-semibold mb-1">History</h3>

@@ -123,6 +123,22 @@ public class FinanceApprovalController {
         }
     }
 
+    /** Admin: delete a request for good (approvals, payments, history and attachment go with it) */
+    @DeleteMapping("/{id}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> delete(@PathVariable Long id, Authentication auth) {
+        return run(() -> service.deleteRequests(List.of(id), auth));
+    }
+
+    @PostMapping("/delete-many")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<?> deleteMany(@RequestBody Map<String, Object> body, Authentication auth) {
+        List<Long> ids = new ArrayList<>();
+        if (body.get("ids") instanceof List<?> l) for (Object o : l) if (o instanceof Number n) ids.add(n.longValue());
+        if (ids.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "Select requests to delete"));
+        return run(() -> service.deleteRequests(ids, auth));
+    }
+
     /** Admin: who are the partners (approvers) and the accounts team */
     @PutMapping("/members")
     @PreAuthorize("hasRole('ADMIN')")

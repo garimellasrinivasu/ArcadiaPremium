@@ -441,6 +441,48 @@ public class FinanceApprovalService {
         return get(id, auth);
     }
 
+    // ---------------------------------------------------------------- deleting (admin)
+
+    /** Admin: remove requests for good (e.g. test entries) with their approvals, payments, history and attached file */
+    @Transactional
+    public Map<String, Object> deleteRequests(List<Long> ids, Authentication auth) {
+        if (!isAdmin(auth)) throw new IllegalArgumentException("Only the admin can delete requests");
+        List<String> deleted = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        for (Long id : new LinkedHashSet<>(ids)) {
+            FinanceRequest r = requests.findById(id).orElse(null);
+            if (r == null) continue;
+            events.deleteAll(events.findByRequestIdOrderByEventAtAscIdAsc(id));
+            payments.deleteAll(payments.findByRequestIdOrderByPaidOnAscIdAsc(id));
+            approvals.deleteAll(approvals.findByRequestIdOrderByIdAsc(id));
+            if (r.getAttachmentFile() != null) files.add(r.getAttachmentFile());
+            requests.delete(r);
+            deleted.add(r.getRequestNo());
+            log.info("Finance request {} ({} to {}) deleted by {}", r.getRequestNo(), inr(r.getAmount()), r.getPaidTo(), auth.getName());
+        }
+        // Files go only once the database change has gone through
+        afterCommitNow(() -> {
+            for (String f : files) {
+                try {
+                    Path p = root().resolve(f).normalize();
+                    if (p.startsWith(root())) Files.deleteIfExists(p);
+                } catch (IOException e) { log.warn("Could not delete finance file {}: {}", f, e.getMessage()); }
+            }
+        });
+        return Map.of("deleted", deleted);
+    }
+
+    private void afterCommitNow(Runnable r) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { r.run(); }
+                    });
+        } else {
+            r.run();
+        }
+    }
+
     // ---------------------------------------------------------------- attachment
 
     private Path root() throws IOException {
