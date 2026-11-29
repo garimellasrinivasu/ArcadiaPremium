@@ -48,6 +48,7 @@ const PAGE_SECTIONS: PageSection[] = [
   {
     section: "Activities",
     pages: [
+      { key: "FINANCE_APPROVALS", label: "Finance Payments Vs Approvals", path: "/activities/finance-approvals" },
       { key: "SALE_ENTRY", label: "Sale Entry", path: "/activities/sale-entry" },
       { key: "SALE_QUOTE", label: "Sale Quote", path: "/activities/sale-quote" },
       { key: "INITIAL_SALES", label: "Initial Sales", path: "/activities/initial-sales" },

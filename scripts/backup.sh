@@ -122,6 +122,23 @@ if [ $? -eq 0 ]; then
         fi
     fi
 
+    # Bills attached to finance payment requests: same single mirror copy
+    if docker exec backend test -d /app/data/finance-files 2>/dev/null; then
+        echo "Copying finance request files..."
+        rm -rf "$BACKUP_DIR/finance-files.new"
+        if docker cp backend:/app/data/finance-files "$BACKUP_DIR/finance-files.new"; then
+            rm -rf "$BACKUP_DIR/finance-files" && mv "$BACKUP_DIR/finance-files.new" "$BACKUP_DIR/finance-files"
+            echo "Finance request files copied: $(du -sh "$BACKUP_DIR/finance-files" | cut -f1)"
+            if [ "$REMOTE_SYNC_ENABLED" = "true" ] && [ -n "$REMOTE_SERVER" ] && [ -n "$REMOTE_USER" ]; then
+                scp -r -o StrictHostKeyChecking=no "$BACKUP_DIR/finance-files" "$REMOTE_USER@$REMOTE_SERVER:$REMOTE_DIR/" \
+                    || echo "Warning: Failed to sync finance request files to $REMOTE_SERVER."
+            fi
+        else
+            rm -rf "$BACKUP_DIR/finance-files.new"
+            send_email_alert "WARNING: Finance files backup failed" "The nightly copy of the bills attached to finance payment requests failed. The database backup itself completed."
+        fi
+    fi
+
     # Clean up old backups
     echo "Cleaning up backups older than $RETENTION_DAYS days..."
     find "$BACKUP_DIR" -name "${DB_NAME}_backup_*.sql.gz" -type f -mtime +$RETENTION_DAYS -delete

@@ -1,0 +1,84 @@
+package com.arcadia.premium.model;
+
+import jakarta.persistence.*;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/** A payment request that all partners approve in parallel (Finance Payments Vs Approvals page). */
+@Entity
+@Table(name = "finance_requests")
+public class FinanceRequest {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    @Column(unique = true, length = 20)
+    private String requestNo;
+    @Column(length = 120)
+    private String projectName;
+    @Column(nullable = false, length = 40)
+    private String type;
+    @Column(nullable = false, length = 200)
+    private String paidTo;
+    @Column(nullable = false, precision = 15, scale = 2)
+    private BigDecimal amount;
+    @Column(length = 30)
+    private String paymentMode;
+    private LocalDate neededBy;
+    @Column(columnDefinition = "TEXT")
+    private String purpose;
+    private Boolean urgent;
+    @Column(nullable = false)
+    private String raisedByEmail;
+    private String raisedByName;
+    @Column(nullable = false)
+    private LocalDateTime raisedAt;
+    @Column(nullable = false, length = 20)
+    private String status;
+    private LocalDateTime fullyApprovedAt;
+    private LocalDateTime closedAt;
+    private String attachmentName;
+    private String attachmentFile;
+    @Column(length = 100)
+    private String attachmentType;
+
+    public Long getId() { return id; }
+    public String getRequestNo() { return requestNo; }
+    public void setRequestNo(String requestNo) { this.requestNo = requestNo; }
+    public String getProjectName() { return projectName; }
+    public void setProjectName(String projectName) { this.projectName = projectName; }
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
+    public String getPaidTo() { return paidTo; }
+    public void setPaidTo(String paidTo) { this.paidTo = paidTo; }
+    public BigDecimal getAmount() { return amount; }
+    public void setAmount(BigDecimal amount) { this.amount = amount; }
+    public String getPaymentMode() { return paymentMode; }
+    public void setPaymentMode(String paymentMode) { this.paymentMode = paymentMode; }
+    public LocalDate getNeededBy() { return neededBy; }
+    public void setNeededBy(LocalDate neededBy) { this.neededBy = neededBy; }
+    public String getPurpose() { return purpose; }
+    public void setPurpose(String purpose) { this.purpose = purpose; }
+    public Boolean getUrgent() { return urgent; }
+    public void setUrgent(Boolean urgent) { this.urgent = urgent; }
+    public String getRaisedByEmail() { return raisedByEmail; }
+    public void setRaisedByEmail(String raisedByEmail) { this.raisedByEmail = raisedByEmail; }
+    public String getRaisedByName() { return raisedByName; }
+    public void setRaisedByName(String raisedByName) { this.raisedByName = raisedByName; }
+    public LocalDateTime getRaisedAt() { return raisedAt; }
+    public void setRaisedAt(LocalDateTime raisedAt) { this.raisedAt = raisedAt; }
+    public String getStatus() { return status; }
+    public void setStatus(String status) { this.status = status; }
+    public LocalDateTime getFullyApprovedAt() { return fullyApprovedAt; }
+    public void setFullyApprovedAt(LocalDateTime fullyApprovedAt) { this.fullyApprovedAt = fullyApprovedAt; }
+    public LocalDateTime getClosedAt() { return closedAt; }
+    public void setClosedAt(LocalDateTime closedAt) { this.closedAt = closedAt; }
+    public String getAttachmentName() { return attachmentName; }
+    public void setAttachmentName(String attachmentName) { this.attachmentName = attachmentName; }
+    public String getAttachmentFile() { return attachmentFile; }
+    public void setAttachmentFile(String attachmentFile) { this.attachmentFile = attachmentFile; }
+    public String getAttachmentType() { return attachmentType; }
+    public void setAttachmentType(String attachmentType) { this.attachmentType = attachmentType; }
+}

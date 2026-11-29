@@ -55,6 +55,7 @@ services:
     volumes:
       - checklist_files:/app/data/checklist-files
       - trip_photos:/app/data/trip-photos
+      - finance_files:/app/data/finance-files
     ports:
       - "3001:8080"
     networks:
@@ -91,3 +92,4 @@ volumes:
   postgres_data:
   checklist_files:
   trip_photos:
+  finance_files:

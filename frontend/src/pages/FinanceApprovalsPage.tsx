@@ -1,0 +1,1048 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import api from "../services/api";
+import { formatDate, formatDateTime } from "../utils/date";
+import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
+
+/* ---------------------------------------------------------------- types */
+
+interface Approval { partnerUserId: number; partnerName: string; decision: string; remarks: string | null; actedAt: string | null }
+interface Payment {
+  id: number; paidOn: string; amount: number; mode: string; reference: string; bankAccount: string | null;
+  approvalsAtPayment: number; partnersAtPayment: number; recordedByName: string; recordedAt: string;
+}
+interface Req {
+  id: number; requestNo: string; projectName: string | null; type: string; paidTo: string; amount: number;
+  paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
+  raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
+  fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
+  approvals: Approval[]; payments: Payment[]; paidAmount: number; balance: number;
+  events?: { at: string; by: string; kind: string; text: string }[];
+}
+interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
+interface Me {
+  admin: boolean; partnerUserId: number | null; accounts: boolean; seesAll: boolean; canPay: boolean; email: string;
+  types: string[]; modes: string[]; members: Member[];
+}
+type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup";
+
+/* ---------------------------------------------------------------- helpers */
+
+const inr = (v: number) => "₹ " + Math.round(v).toLocaleString("en-IN");
+const lakh = (v: number) => (v >= 1e7 ? (v / 1e7).toFixed(2) + " Cr" : v >= 1e5 ? (v / 1e5).toFixed(1) + " L" : inr(v));
+const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : "");
+const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
+const errOf = (e: any) => e?.response?.data?.error || e?.message || "Something went wrong";
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
+const mondayOf = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); const wd = (d.getUTCDay() + 6) % 7; return addDays(iso, -wd); };
+
+const STATUS_LABEL: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" };
+const STATUS_CHIP: Record<string, string> = {
+  PENDING: "bg-amber-100 text-amber-800", QUERY: "bg-orange-100 text-orange-800", APPROVED: "bg-green-100 text-green-800",
+  REJECTED: "bg-red-100 text-red-700", WITHDRAWN: "bg-gray-200 text-gray-600",
+};
+const isOpen = (r: Req) => r.status === "PENDING" || r.status === "QUERY";
+const pendingWith = (r: Req) => (isOpen(r) ? r.approvals.filter((a) => a.decision === "PENDING" || a.decision === "QUERY") : []);
+const approvedCount = (r: Req) => r.approvals.filter((a) => a.decision === "APPROVED").length;
+/** Chip colour for "paid with n of total approvals" */
+const nChip = (n: number, total: number) =>
+  n >= total ? "bg-green-100 text-green-800" : n === total - 1 ? "bg-amber-100 text-amber-800" : n > 0 ? "bg-orange-100 text-orange-800" : "bg-red-100 text-red-700";
+const chip = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap";
+
+function Avatars({ r }: { r: Req }) {
+  return (
+    <span className="inline-flex">
+      {r.approvals.map((a) => {
+        const cls = a.decision === "APPROVED" ? "bg-green-600 text-white" : a.decision === "REJECTED" ? "bg-red-600 text-white"
+          : a.decision === "QUERY" ? "bg-orange-400 text-white" : "bg-gray-200 text-gray-500";
+        const mark = a.decision === "APPROVED" ? "✓" : a.decision === "REJECTED" ? "✕" : a.decision === "QUERY" ? "?" : "";
+        const tip = `${a.partnerName}: ${a.decision === "PENDING" ? "pending" : a.decision.toLowerCase()}${a.actedAt ? " " + formatDateTime(a.actedAt) : ""}`;
+        return <span key={a.partnerUserId} title={tip} className={`-ml-1 first:ml-0 inline-flex items-center justify-center min-w-[32px] h-[26px] px-1 rounded-full text-[10px] font-bold border-2 border-white ${cls}`}>{initials(a.partnerName)}{mark}</span>;
+      })}
+    </span>
+  );
+}
+
+function PayCell({ r }: { r: Req }) {
+  if (r.status === "WITHDRAWN") return <span className="text-xs text-gray-400">—</span>;
+  if (r.status === "REJECTED") {
+    return r.payments.length ? <span className={`${chip} bg-gray-800 text-white`}>🚫 Stop · {inr(r.paidAmount)} paid before reject</span>
+      : <span className={`${chip} bg-gray-800 text-white`}>🚫 Do not pay</span>;
+  }
+  if (!r.payments.length) return <span className={`${chip} bg-blue-50 text-blue-700`}>Not paid</span>;
+  const minP = r.payments.reduce((m, p) => (p.approvalsAtPayment < m.approvalsAtPayment ? p : m), r.payments[0]);
+  return (
+    <div>
+      {r.balance > 0.004
+        ? <><span className={`${chip} bg-indigo-100 text-indigo-800`}>Part paid {inr(r.paidAmount)}</span><div className="text-[11px] text-gray-500 mt-0.5">balance {inr(r.balance)}</div></>
+        : <span className={`${chip} bg-blue-100 text-blue-800`}>Paid {formatDate(r.payments[r.payments.length - 1].paidOn).slice(0, 5)}{r.payments.length > 1 ? ` · ${r.payments.length} parts` : ""}</span>}
+      <div className="mt-0.5"><span className={`${chip} ${nChip(minP.approvalsAtPayment, minP.partnersAtPayment)}`}>with {minP.approvalsAtPayment} of {minP.partnersAtPayment}</span></div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- page */
+
+export default function FinanceApprovalsPage() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [reqs, setReqs] = useState<Req[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const [tab, setTab] = useState<Tab>("dash");
+  const [detail, setDetail] = useState<Req | null>(null);
+  const [payFor, setPayFor] = useState<Req | null>(null);
+
+  const flash = (t: string) => { setToast(t); window.setTimeout(() => setToast(""), 3000); };
+
+  const load = useCallback(async () => {
+    try {
+      const [m, l] = await Promise.all([api.get<Me>("/finance-approvals/me"), api.get<Req[]>("/finance-approvals")]);
+      setMe(m.data); setReqs(l.data); setError("");
+    } catch (e) { setError(errOf(e)); }
+    setLoading(false);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const openDetail = async (id: number) => {
+    try { setDetail((await api.get<Req>(`/finance-approvals/${id}`)).data); } catch (e) { setError(errOf(e)); }
+  };
+  const refreshAfter = async (r?: Req) => { await load(); if (r && detail && detail.id === r.id) setDetail(r); };
+
+  const partners = useMemo(() => (me?.members || []).filter((m) => m.role === "PARTNER"), [me]);
+  const myPartnerId = me?.partnerUserId ?? null;
+  const waitingForMe = useMemo(() => (myPartnerId == null ? [] : reqs.filter((r) => pendingWith(r).some((a) => a.partnerUserId === myPartnerId))), [reqs, myPartnerId]);
+  const toPay = useMemo(() => reqs.filter((r) => r.status !== "WITHDRAWN" && r.status !== "REJECTED" && r.balance > 0.004), [reqs]);
+
+  // Partners land on their own queue, accounts on payments, everyone else on the list
+  useEffect(() => {
+    if (!me) return;
+    setTab((t) => (t !== "dash" ? t : !me.seesAll ? "all" : me.partnerUserId != null ? "mine" : me.accounts ? "pay" : "dash"));
+  }, [me]);
+
+  if (loading) return <div className="p-6 text-sm text-gray-500">Loading…</div>;
+  if (!me) return <div className="p-6 text-sm text-red-600">{error || "Could not load the page"}</div>;
+
+  const tabs: [Tab, string, number | null][] = [
+    ...(me.seesAll ? [["dash", "📊 Dashboard", null] as [Tab, string, number | null]] : []),
+    ...(myPartnerId != null ? [["mine", "🕒 Waiting for me", waitingForMe.length] as [Tab, string, number | null]] : []),
+    ...(me.seesAll ? [["pay", "💰 Payments", toPay.length] as [Tab, string, number | null]] : []),
+    ["all", me.seesAll ? "📋 All Requests" : "📋 My Requests", null],
+    ...(me.seesAll ? [["log", "📚 Approved Log", null], ["reports", "📅 Weekly / Monthly", null]] as [Tab, string, number | null][] : []),
+    ...(me.admin ? [["setup", "⚙ Approvers", null] as [Tab, string, number | null]] : []),
+  ];
+
+  return (
+    <div className="space-y-4 max-w-7xl">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-xl sm:text-2xl font-bold text-gray-800 mr-auto">💳 Finance Payments Vs Approvals</h1>
+        <button onClick={() => setTab("raise")} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>
+      </div>
+
+      {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm flex justify-between gap-2"><span>{error}</span><button onClick={() => setError("")}>&times;</button></div>}
+      {partners.length === 0 && (
+        <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-sm">
+          No partners are set up yet, so requests can't be raised. {me.admin ? "Add them under ⚙ Approvers." : "Please ask the admin to set them up."}
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-1 bg-white rounded-xl p-1 shadow-sm w-fit">
+        {tabs.map(([k, l, n]) => (
+          <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 text-sm rounded-lg ${tab === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
+            {l}{n != null && n > 0 && <span className={`ml-1.5 ${chip} ${tab === k ? "bg-white/25 text-white" : k === "mine" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>{n}</span>}
+          </button>
+        ))}
+      </div>
+
+      {tab === "dash" && me.seesAll && <Dashboard reqs={reqs} partners={partners} onOpen={openDetail} />}
+      {(tab === "all" || tab === "mine") && (
+        <RequestList key={tab} reqs={tab === "mine" ? waitingForMe : reqs} me={me} partners={partners} mine={tab === "mine"}
+          onOpen={openDetail} onDone={async (msg) => { flash(msg); await load(); }} onError={setError} />
+      )}
+      {tab === "pay" && me.seesAll && <PaymentsTab reqs={toPay} rejected={reqs.filter((r) => r.status === "REJECTED" && r.balance > 0.004)} canPay={me.canPay} onOpen={openDetail} onPay={setPayFor} />}
+      {tab === "log" && me.seesAll && <ApprovedLog reqs={reqs.filter((r) => r.status === "APPROVED")} onOpen={openDetail} />}
+      {tab === "reports" && me.seesAll && <Reports reqs={reqs} partners={partners} />}
+      {tab === "raise" && <RaiseForm me={me} onCancel={() => setTab("all")} onError={setError}
+        onCreated={async (r) => { flash(`${r.requestNo} sent to all partners for approval`); await load(); setTab("all"); setDetail(r); }} />}
+      {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
+
+      {detail && (
+        <DetailModal r={detail} me={me} onClose={() => setDetail(null)} onPay={() => setPayFor(detail)} onError={setError}
+          onChanged={async (r, msg) => { if (msg) flash(msg); setDetail(r); await refreshAfter(r); }} />
+      )}
+      {payFor && (
+        <PayModal r={payFor} me={me} onClose={() => setPayFor(null)}
+          onSaved={async (r) => { setPayFor(null); flash("Payment recorded"); if (detail?.id === r.id) setDetail(r); await load(); }} />
+      )}
+      {toast && <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg shadow-lg z-[70]">{toast}</div>}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- dashboard */
+
+function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]; onOpen: (id: number) => void }) {
+  const [period, setPeriod] = useState<"week" | "month" | "year" | "all">("month");
+  const [project, setProject] = useState("");
+  const today = todayIso();
+  const from = period === "week" ? mondayOf(today) : period === "month" ? today.slice(0, 8) + "01" : period === "year" ? today.slice(0, 5) + "01-01" : "0000";
+  const projects = [...new Set(reqs.map((r) => r.projectName).filter(Boolean))] as string[];
+  const scoped = reqs.filter((r) => r.status !== "WITHDRAWN" && (!project || r.projectName === project));
+  const inPeriod = scoped.filter((r) => day(r.raisedAt) >= from);
+  const sum = (rs: Req[]) => rs.reduce((s, r) => s + r.amount, 0);
+  const approved = inPeriod.filter((r) => r.status === "APPROVED");
+  const pending = scoped.filter(isOpen);
+  const old = pending.filter((r) => daysBetween(day(r.raisedAt), today) >= 3);
+  const rejected = inPeriod.filter((r) => r.status === "REJECTED");
+  const pays = scoped.flatMap((r) => r.payments.map((p) => ({ p, r }))).filter(({ p }) => p.paidOn >= from);
+  const early = pays.filter(({ p }) => p.approvalsAtPayment < p.partnersAtPayment);
+  const nowFull = new Set(early.filter(({ r }) => r.status === "APPROVED").map(({ r }) => r.id)).size;
+  const total = Math.max(partners.length, ...pays.map(({ p }) => p.partnersAtPayment), 1);
+  const groups = Array.from({ length: total + 1 }, (_, i) => total - i).map((n) => {
+    const g = pays.filter(({ p }) => p.approvalsAtPayment === n);
+    return { n, count: g.length, amt: g.reduce((s, { p }) => s + p.amount, 0) };
+  });
+  const rejPaid = pays.filter(({ r }) => r.status === "REJECTED");
+  const maxG = Math.max(1, ...groups.map((g) => g.count));
+  const approvedTimes = approved.filter((r) => r.fullyApprovedAt).map((r) => (Date.parse(r.fullyApprovedAt!) - Date.parse(r.raisedAt)) / 36e5);
+  const avgH = approvedTimes.length ? approvedTimes.reduce((a, b) => a + b, 0) / approvedTimes.length : null;
+  const hrs = (h: number) => (h < 24 ? `${Math.max(1, Math.round(h))} h` : `${(h / 24).toFixed(1)} days`);
+  const byPartner = partners.map((p) => {
+    const rs = pending.filter((r) => pendingWith(r).some((a) => a.partnerUserId === p.userId));
+    return { name: p.displayName, count: rs.length, amt: sum(rs) };
+  });
+  const maxP = Math.max(1, ...byPartner.map((b) => b.count));
+  const types = [...new Set(inPeriod.map((r) => r.type))].map((t) => ({ t, amt: sum(inPeriod.filter((r) => r.type === t)) })).sort((a, b) => b.amt - a.amt);
+  const maxT = Math.max(1, ...types.map((t) => t.amt));
+  const weeks = Array.from({ length: 8 }, (_, i) => addDays(mondayOf(today), -7 * (7 - i)));
+  const wk = weeks.map((w) => {
+    const end = addDays(w, 7);
+    return {
+      w, raised: sum(scoped.filter((r) => day(r.raisedAt) >= w && day(r.raisedAt) < end)),
+      paid: scoped.flatMap((r) => r.payments).filter((p) => p.paidOn >= w && p.paidOn < end).reduce((s, p) => s + p.amount, 0),
+    };
+  });
+  const maxW = Math.max(1, ...wk.map((x) => Math.max(x.raised, x.paid)));
+  const oldest = [...pending].sort((a, b) => a.raisedAt.localeCompare(b.raisedAt)).slice(0, 6);
+
+  const tile = (label: string, value: string | number, sub: string, cls = "", ring = "") => (
+    <div className={`bg-white rounded-xl p-4 shadow-sm ${ring}`}><div className="text-xs text-gray-500">{label}</div><div className={`text-2xl font-bold ${cls}`}>{value}</div><div className="text-xs text-gray-500">{sub}</div></div>
+  );
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <span className="text-gray-500">Period</span>
+        <div className="flex bg-white rounded-lg border overflow-hidden">
+          {([["week", "This week"], ["month", "This month"], ["year", "This year"], ["all", "All time"]] as const).map(([k, l]) => (
+            <button key={k} onClick={() => setPeriod(k)} className={`px-3 py-1 ${period === k ? "bg-blue-50 text-blue-700 font-semibold" : ""}`}>{l}</button>
+          ))}
+        </div>
+        {projects.length > 1 && (
+          <select value={project} onChange={(e) => setProject(e.target.value)} className="border rounded-lg px-2 py-1 bg-white">
+            <option value="">All projects</option>{projects.map((p) => <option key={p}>{p}</option>)}
+          </select>
+        )}
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+        {tile("Raised", inPeriod.length, inr(sum(inPeriod)))}
+        {tile(`Fully approved (${total}/${total})`, approved.length, inr(sum(approved)), "text-green-700")}
+        {tile("Pending approval (now)", pending.length, `${inr(sum(pending))}${old.length ? ` · ${old.length} older than 3 days` : ""}`, "text-amber-600", "ring-2 ring-amber-300")}
+        {tile("Rejected · do not pay", rejected.length, `${inr(sum(rejected))} · ${rejPaid.length} paid`, "text-red-600")}
+        {tile("Paid", new Set(pays.map(({ r }) => r.id)).size, inr(pays.reduce((s, { p }) => s + p.amount, 0)), "text-blue-700")}
+        {tile(`Paid before ${total}/${total} approval`, early.length, `${inr(early.reduce((s, { p }) => s + p.amount, 0))}${nowFull ? ` · ${nowFull} now fully approved` : ""}`, "text-red-600", early.length ? "ring-2 ring-red-200" : "")}
+      </div>
+
+      <div className="grid lg:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <h3 className="font-semibold mb-3">Paid vs approvals at time of payment</h3>
+          <div className="space-y-3 text-sm">
+            {groups.map((g) => (
+              <div key={g.n}>
+                <div className="flex justify-between"><span className={`${chip} ${nChip(g.n, total)}`}>{g.n === 0 ? "0 approvals" : `${g.n} of ${total} approvals`}</span><b>{g.count} · {lakh(g.amt)}</b></div>
+                <div className="h-2 bg-gray-100 rounded mt-1"><div className={`h-2 rounded ${g.n >= total ? "bg-green-600" : g.n === total - 1 ? "bg-amber-400" : g.n > 0 ? "bg-orange-400" : "bg-red-500"}`} style={{ width: `${(g.count / maxG) * 100}%` }} /></div>
+              </div>
+            ))}
+            <div className="flex justify-between border-t pt-2"><span className={`${chip} bg-gray-800 text-white`}>Rejected but paid</span><b className={rejPaid.length ? "text-red-600" : "text-green-700"}>{rejPaid.length}{rejPaid.length ? " · " + lakh(rejPaid.reduce((s, { p }) => s + p.amount, 0)) : " ✓"}</b></div>
+          </div>
+          <p className="text-xs text-gray-500 mt-3">Counts the approvals in place on the day the money was paid. Payments in the selected period.</p>
+        </div>
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <h3 className="font-semibold mb-3">Pending with whom (now)</h3>
+          <div className="space-y-3 text-sm">
+            {byPartner.map((b) => (
+              <div key={b.name}><div className="flex justify-between"><span>{b.name}</span><b>{b.count} · {lakh(b.amt)}</b></div>
+                <div className="h-2 bg-gray-100 rounded"><div className="h-2 bg-amber-400 rounded" style={{ width: `${(b.count / maxP) * 100}%` }} /></div></div>
+            ))}
+          </div>
+          <p className="text-xs text-gray-500 mt-3">A request shows under every partner who hasn't approved it yet.{avgH != null && <> Average time to full approval in this period: <b>{hrs(avgH)}</b>.</>}</p>
+        </div>
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <h3 className="font-semibold mb-3">Last 8 weeks: raised vs paid</h3>
+          <div className="flex items-end gap-2 h-36">
+            {wk.map((x) => (
+              <div key={x.w} className="flex-1 flex flex-col items-center gap-1" title={`Week of ${formatDate(x.w)}: raised ${inr(x.raised)}, paid ${inr(x.paid)}`}>
+                <div className="w-full flex items-end gap-0.5 h-28">
+                  <div className="flex-1 bg-blue-300 rounded-t" style={{ height: `${(x.raised / maxW) * 100}%` }} />
+                  <div className="flex-1 bg-green-600 rounded-t" style={{ height: `${(x.paid / maxW) * 100}%` }} />
+                </div>
+                <span className="text-[10px] text-gray-500">{formatDate(x.w).slice(0, 5)}</span>
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-3 text-xs text-gray-500 mt-2"><span><span className="inline-block w-2.5 h-2.5 bg-blue-300 rounded-sm" /> Raised</span><span><span className="inline-block w-2.5 h-2.5 bg-green-600 rounded-sm" /> Paid</span></div>
+        </div>
+      </div>
+
+      <div className="grid lg:grid-cols-2 gap-4">
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <h3 className="font-semibold mb-2">Oldest pending approval</h3>
+          {oldest.length ? (
+            <table className="w-full text-sm"><tbody>
+              {oldest.map((r) => (
+                <tr key={r.id} className="border-t cursor-pointer hover:bg-blue-50/40" onClick={() => onOpen(r.id)}>
+                  <td className="py-2 font-semibold whitespace-nowrap">{r.requestNo}</td><td className="px-2">{r.paidTo}</td>
+                  <td className="text-right whitespace-nowrap">{inr(r.amount)}</td><td className="pl-3"><Avatars r={r} /></td>
+                  <td className="text-xs text-gray-500 whitespace-nowrap pl-2">{daysBetween(day(r.raisedAt), today)} days</td>
+                </tr>
+              ))}
+            </tbody></table>
+          ) : <p className="text-sm text-gray-400">Nothing pending 🎉</p>}
+        </div>
+        <div className="bg-white rounded-xl p-4 shadow-sm">
+          <h3 className="font-semibold mb-3">By type (raised in period)</h3>
+          <div className="space-y-2 text-sm">
+            {types.length ? types.map((t) => (
+              <div key={t.t}><div className="flex justify-between"><span>{t.t}</span><b>{lakh(t.amt)}</b></div>
+                <div className="h-2 bg-gray-100 rounded"><div className="h-2 bg-blue-500 rounded" style={{ width: `${(t.amt / maxT) * 100}%` }} /></div></div>
+            )) : <p className="text-gray-400">No requests in this period</p>}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- request list */
+
+function requestRows(rs: Req[]) {
+  return rs.map((r) => ({
+    "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "Project": r.projectName || "",
+    "Type": r.type, "Paid to": r.paidTo, "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
+    "Needed by": formatDate(r.neededBy), "Approval": STATUS_LABEL[r.status] || r.status,
+    ...Object.fromEntries(r.approvals.map((a) => [a.partnerName, a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`])),
+    "Pending with": pendingWith(r).map((a) => a.partnerName).join(", "),
+    "Fully approved on": formatDateTime(r.fullyApprovedAt),
+    "Paid (₹)": r.paidAmount, "Balance (₹)": r.status === "WITHDRAWN" ? 0 : r.balance,
+    "Payments": r.payments.map((p) => `${formatDate(p.paidOn)} ${inr(p.amount)} ${p.reference} (${p.approvalsAtPayment} of ${p.partnersAtPayment})`).join("; "),
+    "Least approvals when paid": r.payments.length ? Math.min(...r.payments.map((p) => p.approvalsAtPayment)) : "",
+  }));
+}
+
+function toSheet(name: string, rows: Record<string, unknown>[]): SheetSpec {
+  const headers = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+  return { name, rows: [headers, ...rows.map((r) => headers.map((h) => (r[h] as string | number | null) ?? ""))] };
+}
+
+function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
+  reqs: Req[]; me: Me; partners: Member[]; mine: boolean; onOpen: (id: number) => void;
+  onDone: (msg: string) => Promise<void>; onError: (e: string) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [fStatus, setFStatus] = useState("");
+  const [fPaid, setFPaid] = useState("");
+  const [fType, setFType] = useState("");
+  const [fWith, setFWith] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [sortK, setSortK] = useState("raised");
+  const [dir, setDir] = useState(-1);
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [busy, setBusy] = useState(false);
+
+  const rows = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    const out = reqs.filter((r) =>
+      (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, r.projectName || "", ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
+      && (!fStatus || r.status === fStatus)
+      && (!fType || r.type === fType)
+      && (!fWith || pendingWith(r).some((a) => String(a.partnerUserId) === fWith))
+      && (!from || day(r.raisedAt) >= from) && (!to || day(r.raisedAt) <= to)
+      && (!fPaid || (fPaid === "paid" ? r.payments.length > 0 && r.balance <= 0.004 : fPaid === "part" ? r.payments.length > 0 && r.balance > 0.004
+        : fPaid === "unpaid" ? r.payments.length === 0 : r.payments.some((p) => p.approvalsAtPayment < p.partnersAtPayment))));
+    const val = (r: Req): string | number => ({
+      no: r.id, raised: r.raisedAt, by: r.raisedByName.toLowerCase(), type: (r.type + r.paidTo).toLowerCase(), amt: r.amount,
+      status: r.status, paid: r.paidAmount, need: r.neededBy || "9999",
+    } as Record<string, string | number>)[sortK];
+    return out.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
+  }, [reqs, q, fStatus, fPaid, fType, fWith, from, to, sortK, dir]);
+
+  const canApprove = (r: Req) => me.partnerUserId != null && pendingWith(r).some((a) => a.partnerUserId === me.partnerUserId);
+  const selectable = rows.filter(canApprove);
+  const sorter = (k: string, label: string, right = false) => (
+    <th onClick={() => { setDir(sortK === k ? -dir : 1); setSortK(k); }} className={`px-3 py-2 cursor-pointer select-none hover:text-blue-700 whitespace-nowrap ${right ? "text-right" : "text-left"}`}>
+      {label} {sortK === k ? (dir > 0 ? "▲" : "▼") : "↕"}
+    </th>
+  );
+  const approveSelected = async () => {
+    if (!sel.size || !confirm(`Approve ${sel.size} selected request${sel.size === 1 ? "" : "s"}?`)) return;
+    setBusy(true);
+    try {
+      const r = (await api.post<{ approved: number; skipped: string[] }>("/finance-approvals/approve-many", { ids: [...sel] })).data;
+      setSel(new Set());
+      if (r.skipped.length) onError("Not approved: " + r.skipped.join("; "));
+      await onDone(`${r.approved} approved`);
+    } catch (e) { onError(errOf(e)); }
+    setBusy(false);
+  };
+  const exportExcel = async () => {
+    try {
+      await downloadXlsxBook(`Finance Requests ${formatDate(todayIso()).replace(/\//g, "-")}.xlsx`, [toSheet("Requests", requestRows(rows))]);
+    } catch (e) { onError(errOf(e)); }
+  };
+
+  return (
+    <section className="space-y-3">
+      <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search request no, paid to, purpose, raised by, UTR…" className="flex-1 min-w-[220px] border rounded-lg px-3 py-2 text-sm" />
+        {!mine && (
+          <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
+            <option value="">Approval: all</option>{Object.entries(STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+        )}
+        <select value={fPaid} onChange={(e) => setFPaid(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
+          <option value="">Payment: all</option><option value="paid">Fully paid</option><option value="part">Part paid</option><option value="unpaid">Not paid</option><option value="early">Paid before full approval</option>
+        </select>
+        <select value={fType} onChange={(e) => setFType(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
+          <option value="">All types</option>{me.types.map((t) => <option key={t}>{t}</option>)}
+        </select>
+        {!mine && me.seesAll && (
+          <select value={fWith} onChange={(e) => setFWith(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
+            <option value="">Pending with: anyone</option>{partners.map((p) => <option key={p.userId} value={p.userId}>{p.displayName}</option>)}
+          </select>
+        )}
+        <label className="text-xs text-gray-500 flex items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
+        <label className="text-xs text-gray-500 flex items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
+        <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
+      </div>
+      {sel.size > 0 && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-sm flex items-center gap-2">
+          <span>{sel.size} selected</span>
+          <button onClick={() => setSel(new Set())} className="text-blue-700 hover:underline text-xs">Clear</button>
+          <button onClick={() => void approveSelected()} disabled={busy} className="ml-auto px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50">✓ Approve selected</button>
+        </div>
+      )}
+      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-xs text-gray-500">
+            <tr>
+              {selectable.length > 0 && (
+                <th className="px-3 py-2 w-8"><input type="checkbox" checked={selectable.length > 0 && selectable.every((r) => sel.has(r.id))}
+                  onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title="Select all you can approve" /></th>
+              )}
+              {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("amt", "Amount", true)}
+              <th className="text-left px-3 py-2">Approvals</th>{sorter("status", "Approval")}{sorter("paid", "Payment")}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-t hover:bg-blue-50/40 cursor-pointer align-top" onClick={() => onOpen(r.id)}>
+                {selectable.length > 0 && (
+                  <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                    {canApprove(r) && <input type="checkbox" checked={sel.has(r.id)} onChange={(e) => { const s = new Set(sel); if (e.target.checked) s.add(r.id); else s.delete(r.id); setSel(s); }} />}
+                  </td>
+                )}
+                <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.raisedAt)}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{r.raisedByName}</td>
+                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{r.type}{r.projectName ? ` · ${r.projectName}` : ""}</div><div>{r.paidTo}</div></td>
+                <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
+                <td className="px-3 py-2 whitespace-nowrap"><Avatars r={r} /></td>
+                <td className="px-3 py-2">
+                  <span className={`${chip} ${STATUS_CHIP[r.status] || ""}`}>{STATUS_LABEL[r.status] || r.status}</span>
+                  {isOpen(r) && <div className="text-[11px] text-gray-500 mt-0.5 whitespace-nowrap">with {pendingWith(r).map((a) => a.partnerName.split(" ")[0]).join(", ")}</div>}
+                </td>
+                <td className="px-3 py-2"><PayCell r={r} /></td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={9} className="p-6 text-center text-gray-400">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</td></tr>}
+          </tbody>
+        </table>
+        <div className="px-3 py-2 text-xs text-gray-500 border-t flex flex-wrap justify-between gap-2">
+          <span>{rows.length} request(s) · {inr(rows.reduce((s, r) => s + r.amount, 0))}</span><span>Click a row to open it · click a column title to sort</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- payments (accounts) */
+
+function PaymentsTab({ reqs, rejected, canPay, onOpen, onPay }: { reqs: Req[]; rejected: Req[]; canPay: boolean; onOpen: (id: number) => void; onPay: (r: Req) => void }) {
+  const rows = [...reqs].sort((a, b) => (a.urgent !== b.urgent ? (a.urgent ? -1 : 1) : a.raisedAt.localeCompare(b.raisedAt)));
+  return (
+    <section className="space-y-3">
+      <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">
+        Every request that isn't fully paid yet. You can pay while approval is still in progress, and the payment records how many partners had approved by that day. A <b>rejected</b> request can't be paid, and the paid date can't be before the request was raised.
+        {!canPay && <> Only the accounts team can record payments.</>}
+      </div>
+      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+            <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to</th><th className="text-right px-3 py-2">To pay</th>
+            <th className="text-left px-3 py-2">Approvals</th><th className="text-left px-3 py-2">Needed by</th><th className="px-3 py-2" />
+          </tr></thead>
+          <tbody>
+            {[...rows, ...rejected].map((r) => {
+              const rej = r.status === "REJECTED", n = approvedCount(r);
+              return (
+                <tr key={r.id} className={`border-t align-top ${rej ? "bg-gray-50 text-gray-400" : ""}`}>
+                  <td className="px-3 py-2 font-semibold whitespace-nowrap cursor-pointer" onClick={() => onOpen(r.id)}>
+                    {r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}<div className="text-xs font-normal text-gray-500">raised {formatDate(r.raisedAt)}</div>
+                  </td>
+                  <td className="px-3 py-2 min-w-[200px] cursor-pointer" onClick={() => onOpen(r.id)}>{r.paidTo}<div className="text-xs text-gray-500">{r.purpose}</div></td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap"><div className="font-semibold">{inr(r.balance)}</div>{r.payments.length > 0 && <div className="text-[11px] text-gray-500">of {inr(r.amount)} · {inr(r.paidAmount)} paid</div>}</td>
+                  <td className="px-3 py-2 whitespace-nowrap"><Avatars r={r} /> <span className={`ml-1 ${chip} ${rej ? "bg-red-100 text-red-700" : nChip(n, r.approvals.length)}`}>{rej ? "Rejected" : `${n} of ${r.approvals.length}`}</span></td>
+                  <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.neededBy, "—")}</td>
+                  <td className="px-3 py-2 text-right">
+                    {rej ? <button disabled className="px-3 py-1.5 rounded-lg bg-gray-300 text-gray-600 text-xs font-semibold cursor-not-allowed whitespace-nowrap">🚫 Do not pay</button>
+                      : canPay && <button onClick={() => onPay(r)} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold whitespace-nowrap">₹ {r.payments.length ? "Pay balance / part" : "Mark paid"}</button>}
+                  </td>
+                </tr>
+              );
+            })}
+            {!rows.length && !rejected.length && <tr><td colSpan={6} className="p-6 text-center text-gray-400">Nothing left to pay 🎉</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function PayModal({ r, me, onClose, onSaved }: { r: Req; me: Me; onClose: () => void; onSaved: (r: Req) => Promise<void> }) {
+  const [paidOn, setPaidOn] = useState(todayIso());
+  const [amount, setAmount] = useState(String(Math.round(r.balance * 100) / 100));
+  const [mode, setMode] = useState("NEFT / RTGS");
+  const [reference, setReference] = useState("");
+  const [bankAccount, setBankAccount] = useState("");
+  const [err, setErr] = useState("");
+  const [saving, setSaving] = useState(false);
+  const raised = day(r.raisedAt);
+  // Approvals in place by the end of the chosen paid date
+  const approvedThen = r.approvals.filter((a) => a.decision === "APPROVED" && a.actedAt && day(a.actedAt) <= paidOn).length;
+  const total = r.approvals.length;
+  const amt = Number(amount.replace(/,/g, "")) || 0;
+  const save = async () => {
+    setErr("");
+    if (!(amt > 0)) return setErr("Enter the amount paid");
+    if (amt > r.balance + 0.004) return setErr(`Only ${inr(r.balance)} is left to pay`);
+    if (!paidOn || paidOn < raised) return setErr(`Paid date can't be before ${formatDate(raised)}, when the request was raised`);
+    if (paidOn > todayIso()) return setErr("Paid date can't be in the future");
+    if (!reference.trim()) return setErr("Enter the UTR / cheque / reference no");
+    setSaving(true);
+    try { await onSaved((await api.post<Req>(`/finance-approvals/${r.id}/payments`, { paidOn, amount: amt, mode, reference, bankAccount })).data); }
+    catch (e) { setErr(errOf(e)); setSaving(false); }
+  };
+  void me;
+  return (
+    <div className="fixed inset-0 bg-black/40 z-[60] flex items-start justify-center p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg mt-10 p-5 space-y-3 text-sm">
+        <div className="flex items-center"><h2 className="text-lg font-bold mr-auto">Record payment · {r.requestNo}</h2><button onClick={onClose} className="text-2xl leading-none text-gray-400">&times;</button></div>
+        <div className="rounded-lg p-2 bg-gray-50 text-gray-700">{r.paidTo} · request {inr(r.amount)} · paid so far <b>{inr(r.paidAmount)}</b>{r.payments.length > 0 && ` in ${r.payments.length} part(s)`} · balance <b>{inr(r.balance)}</b></div>
+        {approvedThen < total ? (
+          <div className="rounded-lg p-3 bg-amber-50 border border-amber-300 text-amber-900">
+            ⚠ Only <b>{approvedThen} of {total}</b> partners had approved by {formatDate(paidOn)}
+            {pendingWith(r).length > 0 && <> (pending: {pendingWith(r).map((a) => a.partnerName).join(", ")})</>}. You can still pay; it will be recorded as <b>paid with {approvedThen} of {total} approvals</b> and shown in the reports.
+          </div>
+        ) : <div className="rounded-lg p-3 bg-green-50 border border-green-300 text-green-800">✓ All {total} partners have approved.</div>}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1"><span className="text-xs text-gray-500">Paid on *</span><input type="date" value={paidOn} min={raised} max={todayIso()} onChange={(e) => setPaidOn(e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Amount paid now (₹) *</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Mode *</span>
+            <select value={mode} onChange={(e) => setMode(e.target.value)} className="w-full border rounded-lg px-2 py-2">{["NEFT / RTGS", "Cheque", "UPI", "Cash", "Other"].map((m) => <option key={m}>{m}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">UTR / cheque / ref no *</span><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} className="w-full border rounded-lg px-2 py-2" /></label>
+          <label className="space-y-1 col-span-2"><span className="text-xs text-gray-500">From bank account</span><input value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} maxLength={100} placeholder="e.g. HDFC current a/c" className="w-full border rounded-lg px-2 py-2" /></label>
+        </div>
+        <p className="text-xs text-gray-500">Enter less than the balance for a part payment. The total paid can't go above {inr(r.amount)}.</p>
+        {err && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{err}</div>}
+        <div className="flex justify-end gap-2"><button onClick={onClose} className="px-4 py-2 rounded-lg border">Cancel</button>
+          <button onClick={() => void save()} disabled={saving} className="px-4 py-2 font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Saving…" : "Save payment"}</button></div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- approved log */
+
+function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => void }) {
+  const [q, setQ] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const rows = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return reqs.filter((r) => (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
+      && (!from || day(r.fullyApprovedAt) >= from) && (!to || day(r.fullyApprovedAt) <= to))
+      .sort((a, b) => (b.fullyApprovedAt || "").localeCompare(a.fullyApprovedAt || ""));
+  }, [reqs, q, from, to]);
+  const partnerNames = [...new Set(rows.flatMap((r) => r.approvals.map((a) => a.partnerName)))];
+  const exportExcel = async () => {
+    const actions = rows.flatMap((r) => [
+      ...r.approvals.map((a) => ({ "Request": r.requestNo, "When": formatDateTime(a.actedAt), "Who": a.partnerName, "Action": STATUS_LABEL[a.decision] || a.decision, "Details": a.remarks || "" })),
+      ...r.payments.map((p) => ({ "Request": r.requestNo, "When": formatDate(p.paidOn), "Who": p.recordedByName, "Action": "Paid", "Details": `${inr(p.amount)} · ${p.mode} · ${p.reference} · ${p.approvalsAtPayment} of ${p.partnersAtPayment} approvals then` })),
+    ]);
+    await downloadXlsxBook(`Approved Log ${formatDate(todayIso()).replace(/\//g, "-")}.xlsx`, [toSheet("Approved Requests", requestRows(rows)), toSheet("Approvals and Payments", actions)]);
+  };
+  return (
+    <section className="space-y-3">
+      <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">Every fully approved request, with who approved when and how it was paid. Approvals can't be edited or deleted, so this is the record for future reviews.</div>
+      <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search approved requests…" className="flex-1 min-w-[220px] border rounded-lg px-3 py-2 text-sm" />
+        <label className="text-xs text-gray-500 flex items-center gap-1">Approved from <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
+        <label className="text-xs text-gray-500 flex items-center gap-1">to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
+        <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
+      </div>
+      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+            <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to / purpose</th><th className="text-right px-3 py-2">Amount</th>
+            {partnerNames.map((n) => <th key={n} className="text-left px-3 py-2 whitespace-nowrap">{n}</th>)}
+            <th className="text-left px-3 py-2">Fully approved</th><th className="text-left px-3 py-2">Payment</th>
+          </tr></thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id} className="border-t align-top cursor-pointer hover:bg-blue-50/40" onClick={() => onOpen(r.id)}>
+                <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}<div className="text-xs text-gray-500 font-normal">{formatDate(r.raisedAt)} · {r.raisedByName}</div></td>
+                <td className="px-3 py-2 min-w-[200px]">{r.paidTo}<div className="text-xs text-gray-500">{r.purpose}</div></td>
+                <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
+                {partnerNames.map((n) => { const a = r.approvals.find((x) => x.partnerName === n); return <td key={n} className="px-3 py-2 text-xs whitespace-nowrap">{a?.actedAt ? `✓ ${formatDateTime(a.actedAt)}` : "—"}</td>; })}
+                <td className="px-3 py-2 text-xs whitespace-nowrap">{formatDateTime(r.fullyApprovedAt)}</td>
+                <td className="px-3 py-2 text-xs min-w-[220px]">
+                  {r.payments.length ? r.payments.map((p) => (
+                    <div key={p.id} className="mb-0.5">{formatDate(p.paidOn)} · {inr(p.amount)} · {p.reference} <span className={`${chip} ${nChip(p.approvalsAtPayment, p.partnersAtPayment)}`}>with {p.approvalsAtPayment} of {p.partnersAtPayment}</span></div>
+                  )) : <span className="text-blue-700">Not paid yet</span>}
+                  {r.payments.length > 0 && r.balance > 0.004 && <div className="text-indigo-700">balance {inr(r.balance)}</div>}
+                </td>
+              </tr>
+            ))}
+            {!rows.length && <tr><td colSpan={6 + partnerNames.length} className="p-6 text-center text-gray-400">No approved requests yet</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- weekly / monthly reports */
+
+function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
+  const [kind, setKind] = useState<"week" | "month">("week");
+  const today = todayIso();
+  const periods = useMemo(() => Array.from({ length: 12 }, (_, i) => {
+    if (kind === "week") {
+      const s = addDays(mondayOf(today), -7 * i);
+      return { start: s, end: addDays(s, 7), label: `${formatDate(s)} – ${formatDate(addDays(s, 6))}` };
+    }
+    const [y, m] = today.split("-").map(Number);
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    const s = d.toISOString().slice(0, 10);
+    const e = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+    return { start: s, end: e, label: d.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }) };
+  }), [kind, today]);
+  const [idx, setIdx] = useState(0);
+  const P = periods[Math.min(idx, periods.length - 1)];
+  const prev = kind === "week" ? { start: addDays(P.start, -7), end: P.start }
+    : { start: new Date(Date.UTC(+P.start.slice(0, 4), +P.start.slice(5, 7) - 2, 1)).toISOString().slice(0, 10), end: P.start };
+
+  const live = reqs.filter((r) => r.status !== "WITHDRAWN");
+  const stats = (s: string, e: string) => {
+    const raised = live.filter((r) => day(r.raisedAt) >= s && day(r.raisedAt) < e);
+    const approved = live.filter((r) => r.fullyApprovedAt && day(r.fullyApprovedAt) >= s && day(r.fullyApprovedAt) < e);
+    const rejected = live.filter((r) => r.status === "REJECTED" && r.closedAt && day(r.closedAt) >= s && day(r.closedAt) < e);
+    const pays = live.flatMap((r) => r.payments.map((p) => ({ p, r }))).filter(({ p }) => p.paidOn >= s && p.paidOn < e);
+    const carried = live.filter((r) => day(r.raisedAt) < e && (isOpen(r) ? true : (r.fullyApprovedAt && day(r.fullyApprovedAt) >= e) || (r.closedAt && day(r.closedAt) >= e)));
+    return { raised, approved, rejected, pays, carried };
+  };
+  const cur = stats(P.start, P.end), before = stats(prev.start, prev.end);
+  const sum = (rs: Req[]) => rs.reduce((s, r) => s + r.amount, 0);
+  const paySum = (ps: { p: Payment }[]) => ps.reduce((s, { p }) => s + p.amount, 0);
+  const change = (a: number, b: number) => (b ? <span className={`text-xs ${a > b ? "text-red-600" : "text-green-700"}`}> {a >= b ? "▲" : "▼"} {Math.abs(Math.round(((a - b) / b) * 100))}%</span> : null);
+  const total = Math.max(partners.length, ...cur.pays.map(({ p }) => p.partnersAtPayment), 1);
+  const groups = Array.from({ length: total + 1 }, (_, i) => total - i).map((n) => {
+    const g = cur.pays.filter(({ p }) => p.approvalsAtPayment === n);
+    return { n, g, later: new Set(g.filter(({ r }) => r.status === "APPROVED").map(({ r }) => r.id)).size, still: new Set(g.filter(({ r }) => r.status !== "APPROVED").map(({ r }) => r.id)).size };
+  });
+  const rejPaid = cur.pays.filter(({ r }) => r.status === "REJECTED");
+  const perPartner = partners.map((pt) => {
+    const acts = live.flatMap((r) => r.approvals.filter((a) => a.partnerUserId === pt.userId && a.actedAt && day(a.actedAt) >= P.start && day(a.actedAt) < P.end).map((a) => ({ a, r })));
+    const resp = acts.filter(({ a }) => a.decision !== "PENDING").map(({ a, r }) => (Date.parse(a.actedAt!) - Date.parse(r.raisedAt)) / 36e5);
+    return {
+      name: pt.displayName, approved: acts.filter(({ a }) => a.decision === "APPROVED").length, rejected: acts.filter(({ a }) => a.decision === "REJECTED").length,
+      queries: acts.filter(({ a }) => a.decision === "QUERY").length,
+      pending: live.filter((r) => pendingWith(r).some((a) => a.partnerUserId === pt.userId)).length,
+      avg: resp.length ? resp.reduce((a, b) => a + b, 0) / resp.length : null,
+    };
+  });
+  const types = [...new Set(cur.raised.map((r) => r.type))].map((t) => {
+    const rs = cur.raised.filter((r) => r.type === t);
+    return { t, n: rs.length, paid: rs.filter((r) => r.payments.length).length, amt: sum(rs) };
+  }).sort((a, b) => b.amt - a.amt);
+  const hrs = (h: number | null) => (h == null ? "—" : h < 24 ? `${Math.max(1, Math.round(h))} h` : `${(h / 24).toFixed(1)} days`);
+
+  const exportExcel = async () => {
+    const title = `${kind === "week" ? "Weekly" : "Monthly"} report · ${P.label}`;
+    const summary: SheetSpec = { name: "Summary", rows: [
+      [title], [],
+      ["", "Count", "Amount (₹)", "Previous count", "Previous amount (₹)"],
+      ["Raised", cur.raised.length, sum(cur.raised), before.raised.length, sum(before.raised)],
+      ["Fully approved", cur.approved.length, sum(cur.approved), before.approved.length, sum(before.approved)],
+      ["Rejected", cur.rejected.length, sum(cur.rejected), before.rejected.length, sum(before.rejected)],
+      ["Payments made", cur.pays.length, paySum(cur.pays), before.pays.length, paySum(before.pays)],
+      ["Still pending at period end", cur.carried.length, sum(cur.carried), before.carried.length, sum(before.carried)],
+      [], ["Paid vs approvals at time of payment"], ["Paid with", "Payments", "Amount (₹)", "Fully approved later", "Still not fully approved"],
+      ...groups.map((x) => [x.n === 0 ? "0 approvals" : `${x.n} of ${total} approvals`, x.g.length, paySum(x.g), x.n >= total ? "" : x.later, x.n >= total ? "" : x.still]),
+      ["Rejected but paid", rejPaid.length, paySum(rejPaid), "", ""],
+      [], ["Each partner"], ["Partner", "Approved", "Rejected", "Queries", "Pending now", "Avg response"],
+      ...perPartner.map((p) => [p.name, p.approved, p.rejected, p.queries, p.pending, hrs(p.avg)]),
+      [], ["By type"], ["Type", "Requests", "With payments", "Amount (₹)"], ...types.map((t) => [t.t, t.n, t.paid, t.amt]),
+    ] };
+    const payRows = cur.pays.map(({ p, r }) => ({
+      "Request": r.requestNo, "Paid to": r.paidTo, "Paid on": formatDate(p.paidOn), "Amount (₹)": p.amount, "Mode": p.mode, "Reference": p.reference,
+      "Bank account": p.bankAccount || "", "Approvals then": `${p.approvalsAtPayment} of ${p.partnersAtPayment}`, "Approval now": STATUS_LABEL[r.status], "Recorded by": p.recordedByName,
+    }));
+    await downloadXlsxBook(`${kind === "week" ? "Weekly" : "Monthly"} Finance Report ${P.label.replace(/\//g, "-")}.xlsx`,
+      [summary, toSheet("Payments", payRows), toSheet("Requests Raised", requestRows(cur.raised))]);
+  };
+
+  const box = (label: string, n: number, amt: number, prevN: number) => (
+    <div className="bg-gray-50 rounded-lg p-3"><div className="text-xs text-gray-500">{label}</div><b className="text-lg">{n}</b> · {lakh(amt)}{change(n, prevN)}</div>
+  );
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap gap-2 items-center">
+        <div className="flex bg-white rounded-lg border overflow-hidden text-sm">
+          {(["week", "month"] as const).map((k) => <button key={k} onClick={() => { setKind(k); setIdx(0); }} className={`px-3 py-1.5 ${kind === k ? "bg-blue-50 text-blue-700 font-semibold" : ""}`}>{k === "week" ? "Weekly" : "Monthly"}</button>)}
+        </div>
+        <select value={idx} onChange={(e) => setIdx(Number(e.target.value))} className="border rounded-lg px-2 py-1.5 text-sm bg-white">
+          {periods.map((p, i) => <option key={p.start} value={i}>{p.label}</option>)}
+        </select>
+        <button onClick={() => void exportExcel()} className="ml-auto px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50">⬇ Excel</button>
+      </div>
+      <div className="bg-white rounded-xl p-5 shadow-sm space-y-5">
+        <div className="flex flex-wrap justify-between gap-2"><h3 className="text-lg font-bold">{kind === "week" ? "Weekly" : "Monthly"} report · {P.label}</h3><span className="text-xs text-gray-500">▲▼ compared with the previous {kind}</span></div>
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-sm">
+          {box("Raised", cur.raised.length, sum(cur.raised), before.raised.length)}
+          {box("Fully approved", cur.approved.length, sum(cur.approved), before.approved.length)}
+          {box("Rejected", cur.rejected.length, sum(cur.rejected), before.rejected.length)}
+          {box("Payments made", cur.pays.length, paySum(cur.pays), before.pays.length)}
+          {box("Pending at period end", cur.carried.length, sum(cur.carried), before.carried.length)}
+        </div>
+        <div>
+          <h4 className="font-semibold mb-2">Paid vs approvals at time of payment</h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm max-w-3xl"><thead className="text-xs text-gray-500"><tr><th className="text-left py-1">Paid with</th><th className="text-right">Payments</th><th className="text-right">Amount</th><th className="text-right">Fully approved later</th><th className="text-right">Still not fully approved</th></tr></thead>
+              <tbody>
+                {groups.map((x) => (
+                  <tr key={x.n} className="border-t"><td className="py-1.5"><span className={`${chip} ${nChip(x.n, total)}`}>{x.n === 0 ? "0 approvals" : `${x.n} of ${total} approvals`}</span></td>
+                    <td className="text-right">{x.g.length}</td><td className="text-right">{inr(paySum(x.g))}</td><td className="text-right">{x.n >= total ? "—" : x.later}</td>
+                    <td className={`text-right ${x.n < total && x.still ? "text-red-600 font-semibold" : ""}`}>{x.n >= total ? "—" : x.still}</td></tr>
+                ))}
+                <tr className="border-t"><td className="py-1.5"><span className={`${chip} bg-gray-800 text-white`}>Rejected but paid</span></td><td className={`text-right ${rejPaid.length ? "text-red-600 font-semibold" : ""}`}>{rejPaid.length}</td><td className="text-right">{inr(paySum(rejPaid))}</td><td className="text-right">—</td><td className="text-right">—</td></tr>
+                <tr className="border-t font-semibold"><td className="py-1.5">Total paid</td><td className="text-right">{cur.pays.length}</td><td className="text-right">{inr(paySum(cur.pays))}</td><td /><td /></tr>
+              </tbody></table>
+          </div>
+        </div>
+        <div className="grid md:grid-cols-2 gap-4 text-sm">
+          <div className="overflow-x-auto">
+            <h4 className="font-semibold mb-2">Each partner this {kind}</h4>
+            <table className="w-full"><thead className="text-xs text-gray-500"><tr><th className="text-left py-1">Partner</th><th className="text-right">Approved</th><th className="text-right">Rejected</th><th className="text-right">Queries</th><th className="text-right">Pending now</th><th className="text-right">Avg response</th></tr></thead>
+              <tbody>{perPartner.map((p) => <tr key={p.name} className="border-t"><td className="py-1.5">{p.name}</td><td className="text-right">{p.approved}</td><td className="text-right">{p.rejected}</td><td className="text-right">{p.queries}</td><td className="text-right">{p.pending}</td><td className="text-right">{hrs(p.avg)}</td></tr>)}</tbody></table>
+          </div>
+          <div className="overflow-x-auto">
+            <h4 className="font-semibold mb-2">By type (raised this {kind})</h4>
+            <table className="w-full"><thead className="text-xs text-gray-500"><tr><th className="text-left py-1">Type</th><th className="text-right">Requests</th><th className="text-right">With payments</th><th className="text-right">Amount</th></tr></thead>
+              <tbody>{types.length ? types.map((t) => <tr key={t.t} className="border-t"><td className="py-1.5">{t.t}</td><td className="text-right">{t.n}</td><td className="text-right">{t.paid}</td><td className="text-right">{inr(t.amt)}</td></tr>)
+                : <tr><td colSpan={4} className="py-2 text-gray-400">No requests raised</td></tr>}</tbody></table>
+          </div>
+        </div>
+        <p className="text-xs text-gray-500">A reminder mail goes out every day at 9:00 AM (Sundays included): each partner gets the requests waiting for them, and the accounts team gets everything still open.</p>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- raise */
+
+function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void }) {
+  const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
+  const [f, setF] = useState({ projectName: "", type: me.types[0], paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
+  const [file, setFile] = useState<File | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { api.get<{ id: number; name: string }[]>("/projects/active").then((r) => { setProjects(r.data); if (r.data.length === 1) setF((x) => ({ ...x, projectName: r.data[0].name })); }).catch(() => {}); }, []);
+  const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+  const amt = Number(f.amount.replace(/,/g, "")) || 0;
+  const submit = async () => {
+    setErr("");
+    if (!f.paidTo.trim()) return setErr("Enter who is being paid");
+    if (!(amt > 0)) return setErr("Enter an amount greater than 0");
+    if (!f.purpose.trim()) return setErr("Enter the purpose");
+    if (file && file.size > 15 * 1024 * 1024) return setErr("The attachment is larger than 15 MB");
+    setSaving(true);
+    try {
+      let r = (await api.post<Req>("/finance-approvals", { ...f, amount: amt, neededBy: f.neededBy || null })).data;
+      if (file) {
+        const fd = new FormData(); fd.append("file", file);
+        try { r = (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data; }
+        catch (e) { onError(`${r.requestNo} was raised, but the attachment could not be added: ${errOf(e)}. Open the request to try again.`); }
+      }
+      await onCreated(r);
+    } catch (e) { setErr(errOf(e)); }
+    setSaving(false);
+  };
+  const partners = me.members.filter((m) => m.role === "PARTNER");
+  return (
+    <section className="grid lg:grid-cols-3 gap-4">
+      <div className="bg-white rounded-xl p-5 shadow-sm lg:col-span-2 space-y-4">
+        <h2 className="text-lg font-bold">Raise a request</h2>
+        <div className="grid sm:grid-cols-2 gap-3 text-sm">
+          <label className="space-y-1"><span className="text-xs text-gray-500">Project</span>
+            <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className="w-full border rounded-lg px-2 py-2"><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Type *</span>
+            <select value={f.type} onChange={(e) => set("type", e.target.value)} className="w-full border rounded-lg px-2 py-2">{me.types.map((t) => <option key={t}>{t}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Paid to *</span><input value={f.paidTo} onChange={(e) => set("paidTo", e.target.value)} maxLength={200} placeholder="Vendor / person" className="w-full border rounded-lg px-2 py-2" /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Amount (₹) *</span><input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" className="w-full border rounded-lg px-2 py-2" />
+            {amt > 0 && <span className="text-xs text-gray-500">{inr(amt)}</span>}</label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Payment mode</span>
+            <select value={f.paymentMode} onChange={(e) => set("paymentMode", e.target.value)} className="w-full border rounded-lg px-2 py-2">{me.modes.map((m) => <option key={m}>{m}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Needed by</span><input type="date" value={f.neededBy} onChange={(e) => set("neededBy", e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
+          <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Purpose *</span><textarea rows={2} value={f.purpose} onChange={(e) => set("purpose", e.target.value)} maxLength={2000} placeholder="e.g. Steel for C2 villas, bill no …" className="w-full border rounded-lg px-2 py-2" /></label>
+          <div className="sm:col-span-2 flex flex-wrap gap-4 items-center">
+            <span className="text-xs text-gray-500">Priority</span>
+            <label className="flex items-center gap-1"><input type="radio" checked={!f.urgent} onChange={() => set("urgent", false)} /> Normal</label>
+            <label className="flex items-center gap-1"><input type="radio" checked={f.urgent} onChange={() => set("urgent", true)} /> 🔴 Urgent</label>
+          </div>
+          <label className="sm:col-span-2 border-2 border-dashed rounded-lg p-4 text-center text-gray-500 cursor-pointer hover:bg-gray-50">
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            {file ? <>📎 {file.name} <button type="button" onClick={(e) => { e.preventDefault(); setFile(null); }} className="ml-2 text-red-600 text-xs">remove</button></> : "📎 Attach bill, quotation or proof (PDF / photo / Excel / Word, up to 15 MB) — optional"}
+          </label>
+        </div>
+        {err && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">{err}</div>}
+        <div className="flex justify-end gap-2"><button onClick={onCancel} className="px-4 py-2 text-sm rounded-lg border">Cancel</button>
+          <button onClick={() => void submit()} disabled={saving || !partners.length} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Sending…" : "Submit for approval"}</button></div>
+      </div>
+      <div className="space-y-3">
+        <div className="bg-white rounded-xl p-4 shadow-sm text-sm">
+          <h3 className="font-semibold mb-2">What happens next</h3>
+          <ol className="space-y-2 list-decimal ml-4 text-gray-700">
+            <li>It goes to <b>all {partners.length || ""} partners at the same time</b>{partners.length ? ` (${partners.map((p) => p.displayName).join(", ")})` : ""}, by mail and on this page.</li>
+            <li>Each partner approves from their own login, in any order. Every request needs all of them, whatever the amount.</li>
+            <li>Accounts can pay once the request exists, even while approval is in progress. Each payment records how many partners had approved by that day.</li>
+            <li>If any partner <b className="text-red-700">rejects</b> it, Accounts can't pay it.</li>
+            <li>When all approve, it becomes <b className="text-green-700">Approved</b> and is added to the Approved Log.</li>
+          </ol>
+        </div>
+        {!me.seesAll && <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">You'll see the requests you raise under 📋 My Requests.</div>}
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------------- detail */
+
+function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
+  r: Req; me: Me; onClose: () => void; onPay: () => void; onChanged: (r: Req, msg?: string) => Promise<void>; onError: (e: string) => void;
+}) {
+  const [remarks, setRemarks] = useState("");
+  const [comment, setComment] = useState("");
+  const [busy, setBusy] = useState(false);
+  const mine = me.partnerUserId != null ? r.approvals.find((a) => a.partnerUserId === me.partnerUserId) : undefined;
+  const canDecide = !!mine && (mine.decision === "PENDING" || mine.decision === "QUERY") && isOpen(r);
+  const isRequester = r.raisedByEmail.toLowerCase() === me.email.toLowerCase();
+  const canWithdraw = (isRequester || me.admin) && r.status === "PENDING" && r.payments.length === 0 && r.approvals.every((a) => a.decision === "PENDING");
+  const canAttach = r.status !== "WITHDRAWN" && (isRequester || me.seesAll);
+  const rej = r.status === "REJECTED";
+
+  const act = async (fn: () => Promise<Req>, msg: string) => {
+    setBusy(true);
+    try { await onChanged(await fn(), msg); setRemarks(""); setComment(""); }
+    catch (e) { onError(errOf(e)); }
+    setBusy(false);
+  };
+  const decide = (decision: string) => {
+    if (decision !== "APPROVED" && !remarks.trim()) { onError(decision === "REJECTED" ? "Please give a reason for rejecting" : "Please type your question"); return; }
+    if (decision === "REJECTED" && !confirm(`Reject ${r.requestNo}? Accounts will not be able to pay it.`)) return;
+    void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/decision`, { decision, remarks })).data,
+      decision === "APPROVED" ? "Your approval is recorded" : decision === "REJECTED" ? "Rejected" : "Question sent");
+  };
+  const openAttachment = async () => {
+    try {
+      const res = await api.get(`/finance-approvals/${r.id}/attachment`, { responseType: "blob" });
+      const url = URL.createObjectURL(res.data as Blob);
+      const a = document.createElement("a");
+      a.href = url; a.target = "_blank"; a.rel = "noopener";
+      if (!/\.(pdf|jpe?g|png|webp)$/i.test(r.attachmentName || "")) a.download = r.attachmentName || "attachment";
+      document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { onError(errOf(e)); }
+  };
+  const upload = async (file: File) => {
+    if (file.size > 15 * 1024 * 1024) { onError("The attachment is larger than 15 MB"); return; }
+    const fd = new FormData(); fd.append("file", file);
+    await act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data, "Attachment added");
+  };
+  const removePayment = async (p: Payment) => {
+    if (!confirm(`Remove the payment of ${inr(p.amount)} dated ${formatDate(p.paidOn)} (${p.reference})? It stays in the history.`)) return;
+    await act(async () => (await api.delete<Req>(`/finance-approvals/${r.id}/payments/${p.id}`)).data, "Payment removed");
+  };
+
+  const payHead = rej ? (r.payments.length ? `🚫 Rejected by a partner after ${inr(r.paidAmount)} was paid. No more payments allowed.` : "🚫 Rejected by a partner. Accounts can't pay this request.")
+    : r.status === "WITHDRAWN" ? "Withdrawn by the requester"
+    : !r.payments.length ? `Not paid yet · ${approvedCount(r)} of ${r.approvals.length} approvals so far`
+    : r.balance > 0.004 ? `💰 Part paid ${inr(r.paidAmount)} of ${inr(r.amount)} · balance ${inr(r.balance)}`
+    : `💰 Fully paid ${inr(r.paidAmount)}${r.payments.length > 1 ? ` in ${r.payments.length} parts` : ""}`;
+
+  return (
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl mt-6 mb-6 p-5 space-y-4">
+        <div className="flex items-start gap-2">
+          <div className="mr-auto min-w-0">
+            <div className="text-xs text-gray-500">{r.requestNo} · raised {formatDateTime(r.raisedAt)} by {r.raisedByName}</div>
+            <h2 className="text-lg font-bold break-words">{r.paidTo}</h2>
+            <div className="text-sm text-gray-500 break-words">{r.type} · {r.purpose}</div>
+          </div>
+          <div className="text-right"><div className="text-2xl font-bold whitespace-nowrap">{inr(r.amount)}</div>
+            <span className={`${chip} ${STATUS_CHIP[r.status]}`}>{STATUS_LABEL[r.status]}</span>{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</div>
+          <button onClick={onClose} className="text-2xl leading-none text-gray-400 ml-2">&times;</button>
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-3">
+          {r.approvals.map((a) => {
+            const look = a.decision === "APPROVED" ? ["border-green-300 bg-green-50", "✓ Approved", "text-green-700"] : a.decision === "REJECTED" ? ["border-red-300 bg-red-50", "✕ Rejected", "text-red-700"]
+              : a.decision === "QUERY" ? ["border-orange-300 bg-orange-50", "❓ Query", "text-orange-700"] : ["border-gray-200 bg-gray-50", "Waiting", "text-gray-500"];
+            return (
+              <div key={a.partnerUserId} className={`border rounded-xl p-3 ${look[0]}`}>
+                <div className="text-xs text-gray-500">Partner</div><div className="font-semibold">{a.partnerName}{a.partnerUserId === me.partnerUserId ? " (you)" : ""}</div>
+                <div className={`text-sm font-semibold mt-1 ${look[2]}`}>{look[1]}</div><div className="text-xs text-gray-500">{a.actedAt ? formatDateTime(a.actedAt) : "—"}</div>
+                {a.remarks && <div className="text-xs mt-1 break-words">“{a.remarks}”</div>}
+              </div>
+            );
+          })}
+        </div>
+
+        {canDecide && (
+          <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2">
+            <div className="text-sm font-semibold">Your decision</div>
+            <textarea rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={1000} className="w-full border rounded-lg px-2 py-2 text-sm" placeholder="Remarks (required for Reject or Query)" />
+            <div className="flex flex-wrap gap-2 justify-end">
+              <button disabled={busy} onClick={() => decide("QUERY")} className="px-3 py-2 text-sm rounded-lg border border-amber-400 text-amber-800 bg-white disabled:opacity-50">❓ Query</button>
+              <button disabled={busy} onClick={() => decide("REJECTED")} className="px-3 py-2 text-sm rounded-lg border border-red-400 text-red-700 bg-white disabled:opacity-50">✕ Reject</button>
+              <button disabled={busy} onClick={() => decide("APPROVED")} className="px-4 py-2 text-sm font-semibold rounded-lg bg-green-600 text-white disabled:opacity-50">✓ Approve</button>
+            </div>
+          </div>
+        )}
+
+        <div className={`rounded-xl p-3 border text-sm ${rej ? "bg-gray-800 text-white border-gray-800" : r.payments.some((p) => p.approvalsAtPayment < p.partnersAtPayment) ? "border-amber-300 bg-amber-50" : "border-blue-200 bg-blue-50"}`}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="mr-auto">{payHead}</span>
+            {me.canPay && !rej && r.status !== "WITHDRAWN" && r.balance > 0.004 && (
+              <button onClick={onPay} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold whitespace-nowrap">₹ {r.payments.length ? "Pay balance / part" : "Mark paid"}</button>
+            )}
+          </div>
+          {r.payments.length > 0 && (
+            <div className="overflow-x-auto"><table className="w-full text-xs mt-2"><thead className={rej ? "text-gray-300" : "text-gray-500"}><tr>
+              <th className="text-left py-1">Part</th><th className="text-left">Paid on</th><th className="text-right">Amount</th><th className="text-left pl-3">Mode / ref</th><th className="text-left">By</th><th className="text-left">Approvals then</th>{me.admin && <th />}
+            </tr></thead><tbody>
+              {r.payments.map((p, i) => (
+                <tr key={p.id} className="border-t border-gray-200/60">
+                  <td className="py-1">{i + 1}</td><td>{formatDate(p.paidOn)}</td><td className="text-right whitespace-nowrap">{inr(p.amount)}</td>
+                  <td className="pl-3">{p.mode} · {p.reference}{p.bankAccount ? ` · ${p.bankAccount}` : ""}</td><td>{p.recordedByName}</td>
+                  <td><span className={`${chip} ${nChip(p.approvalsAtPayment, p.partnersAtPayment)}`}>{p.approvalsAtPayment} of {p.partnersAtPayment}</span></td>
+                  {me.admin && <td><button onClick={() => void removePayment(p)} className="text-red-500 hover:underline">remove</button></td>}
+                </tr>
+              ))}
+            </tbody></table></div>
+          )}
+        </div>
+
+        <div className="grid sm:grid-cols-2 gap-4 text-sm">
+          <div>
+            <h3 className="font-semibold mb-1">Details</h3>
+            <dl className="grid grid-cols-3 gap-y-1">
+              {([["Project", r.projectName || "—"], ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
+                ["Fully approved", formatDateTime(r.fullyApprovedAt, "—")]] as [string, string][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="col-span-2">{v}</dd></div>)}
+            </dl>
+            <div className="mt-3 space-y-1">
+              {r.attachmentName ? <button onClick={() => void openAttachment()} className="text-blue-600 underline break-all text-left">📎 {r.attachmentName}</button> : <span className="text-gray-400">No attachment</span>}
+              {canAttach && (
+                <label className="block text-xs text-blue-600 cursor-pointer hover:underline">
+                  <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
+                  {r.attachmentName ? "Replace attachment" : "+ Add attachment"}
+                </label>
+              )}
+            </div>
+            {canWithdraw && <button disabled={busy} onClick={() => { if (confirm(`Withdraw ${r.requestNo}? It will no longer go for approval.`)) void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/withdraw`)).data, "Request withdrawn"); }}
+              className="mt-3 px-3 py-1.5 text-xs rounded-lg border border-gray-300 text-gray-700">Withdraw request</button>}
+          </div>
+          <div>
+            <h3 className="font-semibold mb-1">History</h3>
+            <ol className="space-y-1.5 border-l-2 border-gray-200 pl-3 max-h-72 overflow-y-auto">
+              {(r.events || []).map((e, i) => (
+                <li key={i}><span className="text-xs text-gray-500">{formatDateTime(e.at)}{e.by ? ` · ${e.by}` : ""}</span><div className={`break-words ${e.kind === "COMMENT" ? "italic" : ""}`}>{e.kind === "COMMENT" ? `💬 ${e.text}` : e.text}</div></li>
+              ))}
+            </ol>
+            {r.status !== "WITHDRAWN" && (
+              <div className="flex gap-2 mt-2">
+                <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} placeholder={r.status === "QUERY" && isRequester ? "Reply to the question…" : "Add a comment…"} className="flex-1 border rounded-lg px-2 py-1.5 text-sm" />
+                <button disabled={busy || !comment.trim()} onClick={() => void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/comment`, { text: comment })).data, "Comment added")}
+                  className="px-3 py-1.5 text-sm rounded-lg bg-gray-800 text-white disabled:opacity-40">Send</button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- approvers set-up */
+
+function MembersSetup({ me, onSaved, onError }: { me: Me; onSaved: () => Promise<void>; onError: (e: string) => void }) {
+  const [users, setUsers] = useState<{ id: number; email: string; firstName: string; lastName: string }[]>([]);
+  const [rows, setRows] = useState<Member[]>(me.members.map((m) => ({ userId: m.userId, displayName: m.displayName, role: m.role })));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { api.get("/users/simple").then((r) => setUsers(r.data)).catch((e) => onError(errOf(e))); }, [onError]);
+  const update = (i: number, patch: Partial<Member>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const save = async () => {
+    setSaving(true);
+    try { await api.put("/finance-approvals/members", { members: rows }); await onSaved(); }
+    catch (e) { onError(errOf(e)); }
+    setSaving(false);
+  };
+  const section = (role: "PARTNER" | "ACCOUNTS", title: string, note: string) => (
+    <div className="space-y-2">
+      <h3 className="font-semibold">{title}</h3><p className="text-xs text-gray-500">{note}</p>
+      {rows.map((r, i) => r.role !== role ? null : (
+        <div key={i} className="flex flex-wrap gap-2 items-center">
+          <select value={r.userId || ""} onChange={(e) => {
+            const u = users.find((x) => x.id === Number(e.target.value));
+            update(i, { userId: Number(e.target.value), displayName: r.displayName || (u ? `${u.firstName} ${u.lastName || ""}`.trim() : "") });
+          }} className="border rounded-lg px-2 py-1.5 text-sm min-w-[240px]">
+            <option value="">Choose user…</option>{users.map((u) => <option key={u.id} value={u.id}>{u.firstName} {u.lastName} · {u.email}</option>)}
+          </select>
+          <input value={r.displayName} onChange={(e) => update(i, { displayName: e.target.value })} maxLength={80} placeholder="Name shown on the page" className="border rounded-lg px-2 py-1.5 text-sm" />
+          <button onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} className="text-xs text-red-600 hover:underline">remove</button>
+        </div>
+      ))}
+      <button onClick={() => setRows((rs) => [...rs, { userId: 0, displayName: "", role }])} className="text-sm text-blue-600 hover:underline">+ Add</button>
+    </div>
+  );
+  return (
+    <section className="bg-white rounded-xl p-5 shadow-sm space-y-5 max-w-3xl">
+      {section("PARTNER", "Partners (approvers)", "Every new request goes to all of these people at once and needs all of their approvals. Changes apply to requests raised from now on.")}
+      {section("ACCOUNTS", "Accounts team", "Records payments and sees every request. Gets the daily list of everything still open.")}
+      <p className="text-xs text-gray-500">Also give the partners, the accounts team and anyone who should raise requests <b>Finance Payments Vs Approvals</b> in User Access Config, so the page shows in their menu.</p>
+      <div className="flex justify-end"><button onClick={() => void save()} disabled={saving} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Saving…" : "Save approvers"}</button></div>
+    </section>
+  );
+}

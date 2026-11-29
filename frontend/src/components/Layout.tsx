@@ -36,6 +36,7 @@ const menuSections: MenuSection[] = [
   {
     label: "Activities",
     items: [
+      { label: "Finance Payments Vs Approvals", path: "/activities/finance-approvals", pageKey: "FINANCE_APPROVALS" },
       { label: "Initial Sales", path: "/activities/initial-sales", pageKey: "INITIAL_SALES" },
       { label: "Sale Entry", path: "/activities/sale-entry", pageKey: "SALE_ENTRY" },
       { label: "Sale Quote", path: "/activities/sale-quote", pageKey: "SALE_QUOTE" },

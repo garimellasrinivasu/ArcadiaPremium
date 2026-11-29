@@ -83,6 +83,7 @@ import DiwaliInvitationPage from "./pages/DiwaliInvitationPage";
 import StaticShowcasePage from "./pages/StaticShowcasePage";
 import ShowcaseVisitorsPage from "./pages/ShowcaseVisitorsPage";
 import VietnamTripExpensesPage from "./pages/VietnamTripExpensesPage";
+import FinanceApprovalsPage from "./pages/FinanceApprovalsPage";
 import TripMemoriesPage from "./pages/TripMemoriesPage";
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -142,6 +143,7 @@ export default function App() {
         <Route path="activities/ground-level-work" element={<GroundLevelWorkPage />} />
         <Route path="activities/pay-slips" element={<PaySlipPage />} />
         <Route path="activities/todo-tasks" element={<TodoTaskPage />} />
+        <Route path="activities/finance-approvals" element={<FinanceApprovalsPage />} />
         <Route path="activities/vietnam-trip" element={<VietnamTripExpensesPage />} />
         <Route path="activities/trip-memories" element={<TripMemoriesPage />} />
         <Route path="activities/deewali-invitation" element={<DiwaliInvitationPage />} />
