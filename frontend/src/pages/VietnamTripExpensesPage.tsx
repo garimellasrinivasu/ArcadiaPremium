@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import api from "../services/api";
 import { authService } from "../services/authService";
 import { formatDate } from "../utils/date";
+import { downloadXlsxBook } from "../utils/sheetjs";
 
 interface Expense {
   id: number; expenseDate: string; paidBy: string; description: string; category: string;
@@ -35,18 +36,27 @@ const split = (s: string) => s.split("|").filter(Boolean);
 /** Paid for exactly one other friend, who owes the payer the whole amount */
 const isOnBehalf = (e: Expense) => { const p = split(e.sharedWith); return p.length === 1 && p[0] !== e.paidBy; };
 
+/** Each sharer's part of one expense, in paise; the odd paise go to the first few people. Empty if the expense can't be counted. */
+function sharesOf(e: Expense, friends: string[]): Record<string, number> {
+  const total = Math.round(e.amountInr * 100);
+  const people = split(e.sharedWith).filter((p) => friends.includes(p));
+  if (!people.length || !friends.includes(e.paidBy)) return {};
+  const each = Math.floor(total / people.length);
+  let left = total - each * people.length;
+  const out: Record<string, number> = {};
+  people.forEach((p) => { out[p] = each + (left > 0 ? 1 : 0); if (left > 0) left--; });
+  return out;
+}
+
 /** Each friend's paid amount, share and balance, in paise so the totals always add up exactly. */
 function balancesOf(friends: string[], expenses: Expense[]) {
   const paid: Record<string, number> = {}, share: Record<string, number> = {};
   friends.forEach((f) => { paid[f] = 0; share[f] = 0; });
   for (const e of expenses) {
-    const total = Math.round(e.amountInr * 100);
-    const people = split(e.sharedWith).filter((p) => p in share);
-    if (!people.length || !(e.paidBy in paid)) continue;
-    paid[e.paidBy] += total;
-    const each = Math.floor(total / people.length);
-    let left = total - each * people.length; // spread the odd paise over the first few people
-    people.forEach((p) => { share[p] += each + (left > 0 ? 1 : 0); if (left > 0) left--; });
+    const parts = sharesOf(e, friends);
+    if (!Object.keys(parts).length) continue;
+    paid[e.paidBy] += Math.round(e.amountInr * 100);
+    for (const [p, v] of Object.entries(parts)) share[p] += v;
   }
   return friends.map((f) => ({ name: f, paid: paid[f] / 100, share: share[f] / 100, balance: (paid[f] - share[f]) / 100 }));
 }
@@ -177,6 +187,73 @@ export default function VietnamTripExpensesPage() {
     return lines.join("\n");
   }, [transfers, balances, total, expenses.length]);
 
+  const [exporting, setExporting] = useState(false);
+  const exportExcel = async () => {
+    setExporting(true);
+    try {
+      const r2 = (v: number) => Math.round(v * 100) / 100;
+      const sorted = [...expenses].sort((a, b) => a.expenseDate.localeCompare(b.expenseDate) || a.id - b.id);
+      const counted = sorted.filter((e) => Object.keys(sharesOf(e, friends)).length);
+      const byCat = new Map<string, { n: number; inr: number }>();
+      const byDay = new Map<string, { n: number; inr: number }>();
+      for (const e of counted) {
+        const c = byCat.get(e.category) || { n: 0, inr: 0 }; c.n++; c.inr += e.amountInr; byCat.set(e.category, c);
+        const d = byDay.get(e.expenseDate) || { n: 0, inr: 0 }; d.n++; d.inr += e.amountInr; byDay.set(e.expenseDate, d);
+      }
+      const countedTotal = counted.reduce((s, e) => s + e.amountInr, 0);
+      const summary: (string | number | null)[][] = [
+        ["Vietnam Trip Expenses – Summary"],
+        ["Downloaded on", formatDate(today())],
+        ["Total spent (₹)", r2(countedTotal)],
+        ["Entries", counted.length],
+        [],
+        ["Who pays whom"],
+        ["#", "From", "To", "Amount (₹)"],
+        ...(transfers.length ? transfers.map((t, i) => [i + 1, t.from, t.to, t.amount]) : [["", "Everyone is settled", "", ""]]),
+        [],
+        ["Per person"],
+        ["Friend", "Paid (₹)", "Share (₹)", "Balance (₹)", "Status"],
+        ...balances.map((b) => [b.name, r2(b.paid), r2(b.share), r2(b.balance),
+          b.balance >= 0.5 ? `Gets ${inr(b.balance)}` : b.balance <= -0.5 ? `Pays ${inr(-b.balance)}` : "Settled"]),
+        ["Total", r2(balances.reduce((s, b) => s + b.paid, 0)), r2(balances.reduce((s, b) => s + b.share, 0)), null, null],
+        [],
+        ["By category"],
+        ["Category", "Entries", "Amount (₹)"],
+        ...CATEGORIES.filter(([k]) => byCat.has(k)).map(([k, l]) => [l.replace(/^\S+\s/, ""), byCat.get(k)!.n, r2(byCat.get(k)!.inr)]),
+        ...[...byCat.keys()].filter((k) => !CATEGORIES.some(([c]) => c === k)).map((k) => [k, byCat.get(k)!.n, r2(byCat.get(k)!.inr)]),
+        [],
+        ["By day"],
+        ["Date", "Entries", "Amount (₹)"],
+        ...[...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([d, v]) => [formatDate(d), v.n, r2(v.inr)]),
+      ];
+      const log: (string | number | null)[][] = [
+        ["#", "Date", "Paid by", "Category", "Details", "Amount", "Currency", "Rate (₹ per unit)", "Amount (₹)", "Type", "Shared with", "People", "Each (₹)", "Logged by"],
+        ...sorted.map((e, i) => {
+          const people = split(e.sharedWith);
+          const behalf = isOnBehalf(e);
+          return [i + 1, formatDate(e.expenseDate), e.paidBy, catLabel(e.category).replace(/^\S+\s/, ""), e.description || "",
+            e.amount, e.currency, e.rateToInr, r2(e.amountInr), behalf ? `On behalf of ${people[0]}` : "Shared",
+            people.length === friends.length ? "All" : people.join(", "), people.length, r2(e.amountInr / (people.length || 1)), e.createdBy || ""];
+        }),
+      ];
+      const shareRows: (string | number | null)[][] = [
+        ["#", "Date", "Paid by", "Category", "Amount (₹)", ...friends],
+        ...counted.map((e, i) => {
+          const parts = sharesOf(e, friends);
+          return [i + 1, formatDate(e.expenseDate), e.paidBy, catLabel(e.category).replace(/^\S+\s/, ""), r2(e.amountInr),
+            ...friends.map((f) => (parts[f] ? parts[f] / 100 : null))];
+        }),
+        ["", "", "", "Total share", r2(countedTotal), ...balances.map((b) => r2(b.share))],
+      ];
+      await downloadXlsxBook(`Vietnam Trip Expenses ${formatDate(today()).replace(/\//g, "-")}.xlsx`, [
+        { name: "Summary", rows: summary },
+        { name: "Expense Log", rows: log },
+        { name: "Share per Person", rows: shareRows },
+      ]);
+    } catch (e) { setError(errOf(e)); }
+    setExporting(false);
+  };
+
   const copySummary = async () => {
     try { await navigator.clipboard.writeText(summaryText); flash("Summary copied"); }
     catch { flash("Could not copy — select the text and copy it"); }
@@ -197,6 +274,8 @@ export default function VietnamTripExpensesPage() {
         {canEdit && <button onClick={openNew} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Log Expense</button>}
         <button onClick={() => setShowSettlement(true)} disabled={!expenses.length}
           className="px-4 py-2 text-sm font-semibold rounded-lg bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">⚖️ Settlement</button>
+        <button onClick={() => void exportExcel()} disabled={!expenses.length || exporting}
+          className="px-4 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 bg-white hover:bg-green-50 disabled:opacity-50">{exporting ? "Preparing…" : "⬇ Excel"}</button>
       </div>
 
       {toast && <div className="p-2 bg-green-50 border border-green-200 text-green-800 rounded-lg text-sm">{toast}</div>}

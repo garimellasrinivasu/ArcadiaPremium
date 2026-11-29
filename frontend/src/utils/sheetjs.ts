@@ -31,3 +31,28 @@ export async function downloadXlsx(fileName: string, sheetName: string, rows: Re
   a.click();
   setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
 }
+
+export interface SheetSpec { name: string; rows: (string | number | null)[][] }
+
+/** Downloads a workbook with several sheets, each given as rows of cells; numbers stay numbers so Excel can add them up. */
+export async function downloadXlsxBook(fileName: string, sheets: SheetSpec[]) {
+  const XLSX = await loadSheetJS();
+  const wb = XLSX.utils.book_new();
+  for (const s of sheets) {
+    const ws = XLSX.utils.aoa_to_sheet(s.rows);
+    const cols = Math.max(0, ...s.rows.map((r) => r.length));
+    ws["!cols"] = Array.from({ length: cols }, (_, c) => ({
+      wch: Math.min(50, Math.max(8, ...s.rows.map((r) => String(r[c] ?? "").length)) + 2),
+    }));
+    XLSX.utils.book_append_sheet(wb, ws, s.name.slice(0, 31));
+  }
+  const data = XLSX.write(wb, { bookType: "xlsx", type: "array" });
+  const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName.replace(/[\\/:*?"<>|]/g, "-");
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+}
