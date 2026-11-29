@@ -20,6 +20,9 @@ public class FinanceRequest {
     private String projectName;
     @Column(nullable = false, length = 40)
     private String type;
+    /** Reason, when the type is "Other" */
+    @Column(columnDefinition = "TEXT")
+    private String typeNotes;
     @Column(nullable = false, length = 200)
     private String paidTo;
     @Column(nullable = false, precision = 15, scale = 2)
@@ -49,6 +52,8 @@ public class FinanceRequest {
     public void setRequestNo(String requestNo) { this.requestNo = requestNo; }
     public String getProjectName() { return projectName; }
     public void setProjectName(String projectName) { this.projectName = projectName; }
+    public String getTypeNotes() { return typeNotes; }
+    public void setTypeNotes(String typeNotes) { this.typeNotes = typeNotes; }
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }
     public String getPaidTo() { return paidTo; }

@@ -190,6 +190,7 @@ public class FinanceApprovalService {
         d.put("requestNo", r.getRequestNo());
         d.put("projectName", r.getProjectName());
         d.put("type", r.getType());
+        d.put("typeNotes", r.getTypeNotes());
         d.put("paidTo", r.getPaidTo());
         d.put("amount", r.getAmount());
         d.put("paymentMode", r.getPaymentMode());
@@ -265,6 +266,9 @@ public class FinanceApprovalService {
     private void apply(FinanceRequest r, Map<String, Object> b) {
         String type = str(b.get("type"));
         if (type == null || !TYPES.contains(type)) throw new IllegalArgumentException("Choose the type of payment");
+        String typeNotes = "Other".equals(type) ? str(b.get("typeNotes")) : null;
+        if ("Other".equals(type) && typeNotes == null) throw new IllegalArgumentException("Type \"Other\": please write the reason in the notes");
+        if (typeNotes != null && typeNotes.length() > 1000) throw new IllegalArgumentException("Notes are too long");
         String paidTo = str(b.get("paidTo"));
         if (paidTo == null) throw new IllegalArgumentException("Enter who is being paid");
         if (paidTo.length() > 200) throw new IllegalArgumentException("Paid to is too long");
@@ -279,6 +283,7 @@ public class FinanceApprovalService {
         String project = str(b.get("projectName"));
         if (project != null && project.length() > 120) throw new IllegalArgumentException("Project name is too long");
         r.setType(type);
+        r.setTypeNotes(typeNotes);
         r.setPaidTo(paidTo);
         r.setAmount(amt);
         r.setPurpose(purpose);
@@ -593,7 +598,7 @@ public class FinanceApprovalService {
         return "<table style='border-collapse:collapse;font-size:14px'>"
                 + row("Request", "<b>" + esc(r.getRequestNo()) + "</b>" + (Boolean.TRUE.equals(r.getUrgent()) ? " <span style='color:#b91c1c'>(Urgent)</span>" : ""))
                 + row("Paid to", esc(r.getPaidTo())) + row("Amount", "<b>" + inr(r.getAmount()) + "</b>")
-                + row("Type", esc(r.getType())) + row("Purpose", esc(r.getPurpose()))
+                + row("Type", esc(r.getType()) + (r.getTypeNotes() == null ? "" : " – " + esc(r.getTypeNotes()))) + row("Purpose", esc(r.getPurpose()))
                 + (r.getProjectName() == null ? "" : row("Project", esc(r.getProjectName())))
                 + row("Raised by", esc(r.getRaisedByName()) + " on " + r.getRaisedAt().format(DMY_HM)) + "</table>";
     }

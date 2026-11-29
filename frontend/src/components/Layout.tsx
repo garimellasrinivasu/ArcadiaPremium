@@ -420,8 +420,8 @@ export default function Layout() {
         </div>
 
         {/* Center — Project Logos (not on personal pages such as the trip expenses) */}
-        <div className="flex-shrink-0">
-          <div className="flex items-center gap-3 lg:gap-5">
+        <div className="flex-shrink min-w-0">
+          <div className="flex items-center gap-1 sm:gap-3 lg:gap-5">
             {!HIDE_PROJECT_LOGOS.some((p) => location.pathname.replace(/\/+$/, "").toLowerCase() === p) && PROJECTS.map((proj) => {
               const isSelected = selectedProject.key === proj.key;
               return (
@@ -429,7 +429,7 @@ export default function Layout() {
                   key={proj.key}
                   onClick={() => setSelectedProject(proj)}
                   title={proj.name}
-                  className={`relative rounded-lg transition-all duration-200 p-1 lg:p-2 ${
+                  className={`relative rounded-lg transition-all duration-200 p-0.5 sm:p-1 lg:p-2 ${
                     isSelected
                       ? "scale-105"
                       : "opacity-50 hover:opacity-80"
@@ -438,7 +438,7 @@ export default function Layout() {
                   <img
                     src={proj.logo}
                     alt={proj.name}
-                    className="h-9 lg:h-16 w-auto object-contain"
+                    className="h-7 sm:h-9 lg:h-16 w-auto max-w-[72px] sm:max-w-none object-contain"
                   />
                   {isSelected && (
                     <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-6 h-1 bg-gray-600 rounded-full" />
@@ -449,8 +449,8 @@ export default function Layout() {
           </div>
         </div>
 
-        {/* Right — Date & User */}
-        <div className="flex-1 text-right space-y-0.5">
+        {/* Right — Date & User (no room on phones: the logos and clock fill the bar) */}
+        <div className="hidden sm:block flex-1 text-right space-y-0.5">
           <CurrentDate />
           <div className="text-sm text-gray-700">
             Logged In :{" "}

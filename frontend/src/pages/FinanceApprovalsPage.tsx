@@ -11,7 +11,7 @@ interface Payment {
   approvalsAtPayment: number; partnersAtPayment: number; recordedByName: string; recordedAt: string;
 }
 interface Req {
-  id: number; requestNo: string; projectName: string | null; type: string; paidTo: string; amount: number;
+  id: number; requestNo: string; projectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
   paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
   raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
   fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
@@ -49,6 +49,9 @@ const approvedCount = (r: Req) => r.approvals.filter((a) => a.decision === "APPR
 const nChip = (n: number, total: number) =>
   n >= total ? "bg-green-100 text-green-800" : n === total - 1 ? "bg-amber-100 text-amber-800" : n > 0 ? "bg-orange-100 text-orange-800" : "bg-red-100 text-red-700";
 const chip = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold whitespace-nowrap";
+/** Form fields: 16px text on phones (stops iOS zooming in) and finger-sized */
+const inp = "w-full border border-gray-300 rounded-lg px-3 py-2.5 text-base sm:text-sm bg-white";
+const typeText = (r: Req) => r.type + (r.typeNotes ? ` – ${r.typeNotes}` : "");
 
 function Avatars({ r }: { r: Req }) {
   return (
@@ -134,10 +137,10 @@ export default function FinanceApprovalsPage() {
   ];
 
   return (
-    <div className="space-y-4 max-w-7xl">
+    <div className="space-y-3 sm:space-y-4 max-w-7xl pb-24 sm:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-xl sm:text-2xl font-bold text-gray-800 mr-auto">💳 Finance Payments Vs Approvals</h1>
-        <button onClick={() => setTab("raise")} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>
+        <h1 className="text-lg sm:text-2xl font-bold text-gray-800 mr-auto leading-tight">💳 Finance Payments Vs Approvals</h1>
+        <button onClick={() => setTab("raise")} className="hidden sm:inline-block px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>
       </div>
 
       {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm flex justify-between gap-2"><span>{error}</span><button onClick={() => setError("")}>&times;</button></div>}
@@ -147,12 +150,14 @@ export default function FinanceApprovalsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-1 bg-white rounded-xl p-1 shadow-sm w-fit">
+      <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto [scrollbar-width:none]">
+      <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max sm:w-fit sm:flex-wrap">
         {tabs.map(([k, l, n]) => (
-          <button key={k} onClick={() => setTab(k)} className={`px-3 py-1.5 text-sm rounded-lg ${tab === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
+          <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 sm:py-1.5 text-sm rounded-lg whitespace-nowrap ${tab === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
             {l}{n != null && n > 0 && <span className={`ml-1.5 ${chip} ${tab === k ? "bg-white/25 text-white" : k === "mine" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>{n}</span>}
           </button>
         ))}
+      </div>
       </div>
 
       {tab === "dash" && me.seesAll && <Dashboard reqs={reqs} partners={partners} onOpen={openDetail} />}
@@ -175,7 +180,10 @@ export default function FinanceApprovalsPage() {
         <PayModal r={payFor} me={me} onClose={() => setPayFor(null)}
           onSaved={async (r) => { setPayFor(null); flash("Payment recorded"); if (detail?.id === r.id) setDetail(r); await load(); }} />
       )}
-      {toast && <div className="fixed bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg shadow-lg z-[70]">{toast}</div>}
+      {tab !== "raise" && (
+        <button onClick={() => setTab("raise")} className="sm:hidden fixed bottom-5 right-4 z-40 px-5 py-3.5 rounded-full bg-blue-600 text-white font-semibold shadow-lg active:scale-95">+ Raise</button>
+      )}
+      {toast && <div className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg shadow-lg z-[70]">{toast}</div>}
     </div>
   );
 }
@@ -329,7 +337,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
 function requestRows(rs: Req[]) {
   return rs.map((r) => ({
     "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "Project": r.projectName || "",
-    "Type": r.type, "Paid to": r.paidTo, "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
+    "Type": r.type, "Other – reason": r.typeNotes || "", "Paid to": r.paidTo, "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
     "Needed by": formatDate(r.neededBy), "Approval": STATUS_LABEL[r.status] || r.status,
     ...Object.fromEntries(r.approvals.map((a) => [a.partnerName, a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`])),
     "Pending with": pendingWith(r).map((a) => a.partnerName).join(", "),
@@ -360,6 +368,8 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   const [dir, setDir] = useState(-1);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [showF, setShowF] = useState(false);
+  const nF = [fStatus, fPaid, fType, fWith, from, to].filter(Boolean).length;
 
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -404,36 +414,82 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
 
   return (
     <section className="space-y-3">
-      <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search request no, paid to, purpose, raised by, UTR…" className="flex-1 min-w-[220px] border rounded-lg px-3 py-2 text-sm" />
-        {!mine && (
-          <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
-            <option value="">Approval: all</option>{Object.entries(STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+      <div className="bg-white rounded-xl p-3 shadow-sm space-y-2">
+        <div className="flex gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search no, paid to, purpose, UTR…" className={`${inp} flex-1 min-w-0`} />
+          <button onClick={() => setShowF(!showF)} className={`sm:hidden px-3 rounded-lg border text-sm whitespace-nowrap ${nF ? "border-blue-500 text-blue-700 bg-blue-50" : "border-gray-300"}`}>Filters{nF ? ` (${nF})` : ""}</button>
+          <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50 whitespace-nowrap">⬇ Excel</button>
+        </div>
+        <div className={`${showF ? "grid" : "hidden"} grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center`}>
+          {!mine && (
+            <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} className={`${inp} sm:w-auto`}>
+              <option value="">Approval: all</option>{Object.entries(STATUS_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+          )}
+          <select value={fPaid} onChange={(e) => setFPaid(e.target.value)} className={`${inp} sm:w-auto`}>
+            <option value="">Payment: all</option><option value="paid">Fully paid</option><option value="part">Part paid</option><option value="unpaid">Not paid</option><option value="early">Paid before full approval</option>
           </select>
-        )}
-        <select value={fPaid} onChange={(e) => setFPaid(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
-          <option value="">Payment: all</option><option value="paid">Fully paid</option><option value="part">Part paid</option><option value="unpaid">Not paid</option><option value="early">Paid before full approval</option>
-        </select>
-        <select value={fType} onChange={(e) => setFType(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
-          <option value="">All types</option>{me.types.map((t) => <option key={t}>{t}</option>)}
-        </select>
-        {!mine && me.seesAll && (
-          <select value={fWith} onChange={(e) => setFWith(e.target.value)} className="border rounded-lg px-2 py-2 text-sm">
-            <option value="">Pending with: anyone</option>{partners.map((p) => <option key={p.userId} value={p.userId}>{p.displayName}</option>)}
+          <select value={fType} onChange={(e) => setFType(e.target.value)} className={`${inp} sm:w-auto`}>
+            <option value="">All types</option>{me.types.map((t) => <option key={t}>{t}</option>)}
           </select>
-        )}
-        <label className="text-xs text-gray-500 flex items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
-        <label className="text-xs text-gray-500 flex items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
-        <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
+          {!mine && me.seesAll && (
+            <select value={fWith} onChange={(e) => setFWith(e.target.value)} className={`${inp} sm:w-auto`}>
+              <option value="">Pending with: anyone</option>{partners.map((p) => <option key={p.userId} value={p.userId}>{p.displayName}</option>)}
+            </select>
+          )}
+          <label className="text-xs text-gray-500 flex flex-col sm:flex-row sm:items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inp} sm:w-auto sm:py-1.5`} /></label>
+          <label className="text-xs text-gray-500 flex flex-col sm:flex-row sm:items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inp} sm:w-auto sm:py-1.5`} /></label>
+          <select value={`${sortK}:${dir}`} onChange={(e) => { const [k, d] = e.target.value.split(":"); setSortK(k); setDir(Number(d)); }} className={`${inp} col-span-2 md:hidden`}>
+            <option value="raised:-1">Sort: newest first</option><option value="raised:1">Sort: oldest first</option>
+            <option value="amt:-1">Sort: amount, high to low</option><option value="amt:1">Sort: amount, low to high</option>
+            <option value="need:1">Sort: needed by, soonest</option><option value="status:1">Sort: approval status</option><option value="paid:-1">Sort: most paid</option>
+          </select>
+          {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setFrom(""); setTo(""); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
+        </div>
       </div>
       {sel.size > 0 && (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl px-3 py-2 text-sm flex items-center gap-2">
+        <div className="fixed sm:static bottom-0 inset-x-0 z-50 bg-blue-50 border-t sm:border border-blue-200 sm:rounded-xl px-3 py-3 sm:py-2 text-sm flex items-center gap-2 shadow-lg sm:shadow-none">
           <span>{sel.size} selected</span>
           <button onClick={() => setSel(new Set())} className="text-blue-700 hover:underline text-xs">Clear</button>
           <button onClick={() => void approveSelected()} disabled={busy} className="ml-auto px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50">✓ Approve selected</button>
         </div>
       )}
-      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+      {/* Phones: one card per request */}
+      <div className="md:hidden space-y-2">
+        {selectable.length > 0 && (
+          <label className="flex items-center gap-2 text-sm text-gray-600 px-1">
+            <input type="checkbox" className="w-5 h-5" checked={selectable.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} />
+            Select all I can approve ({selectable.length})
+          </label>
+        )}
+        {rows.map((r) => (
+          <div key={r.id} onClick={() => onOpen(r.id)} className="bg-white rounded-xl shadow-sm p-3 active:bg-blue-50 flex gap-3">
+            {canApprove(r) && (
+              <input type="checkbox" className="w-5 h-5 mt-1 shrink-0" checked={sel.has(r.id)} onClick={(e) => e.stopPropagation()}
+                onChange={(e) => { const s2 = new Set(sel); if (e.target.checked) s2.add(r.id); else s2.delete(r.id); setSel(s2); }} />
+            )}
+            <div className="flex-1 min-w-0 space-y-1.5">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 mr-auto">
+                  <div className="text-xs text-gray-500">{r.requestNo} · {formatDate(r.raisedAt)}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</div>
+                  <div className="font-semibold text-gray-800 break-words">{r.paidTo}</div>
+                </div>
+                <div className="font-bold whitespace-nowrap">{inr(r.amount)}</div>
+              </div>
+              <div className="text-xs text-gray-500 break-words">{typeText(r)} · by {r.raisedByName}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Avatars r={r} />
+                <span className={`${chip} ${STATUS_CHIP[r.status] || ""}`}>{STATUS_LABEL[r.status] || r.status}</span>
+                {isOpen(r) && <span className="text-[11px] text-gray-500">with {pendingWith(r).map((a) => a.partnerName.split(" ")[0]).join(", ")}</span>}
+              </div>
+              <PayCell r={r} />
+            </div>
+          </div>
+        ))}
+        {!rows.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</div>}
+        <div className="text-xs text-gray-500 px-1">{rows.length} request(s) · {inr(rows.reduce((s2, r) => s2 + r.amount, 0))}</div>
+      </div>
+      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-xs text-gray-500">
             <tr>
@@ -456,7 +512,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.raisedAt)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{r.raisedByName}</td>
-                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{r.type}{r.projectName ? ` · ${r.projectName}` : ""}</div><div>{r.paidTo}</div></td>
+                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{typeText(r)}{r.projectName ? ` · ${r.projectName}` : ""}</div><div>{r.paidTo}</div></td>
                 <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
                 <td className="px-3 py-2 whitespace-nowrap"><Avatars r={r} /></td>
                 <td className="px-3 py-2">
@@ -487,7 +543,32 @@ function PaymentsTab({ reqs, rejected, canPay, onOpen, onPay }: { reqs: Req[]; r
         Every request that isn't fully paid yet. You can pay while approval is still in progress, and the payment records how many partners had approved by that day. A <b>rejected</b> request can't be paid, and the paid date can't be before the request was raised.
         {!canPay && <> Only the accounts team can record payments.</>}
       </div>
-      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+      <div className="md:hidden space-y-2">
+        {[...rows, ...rejected].map((r) => {
+          const rej = r.status === "REJECTED", n = approvedCount(r);
+          return (
+            <div key={r.id} className={`rounded-xl shadow-sm p-3 space-y-2 ${rej ? "bg-gray-100 text-gray-500" : "bg-white"}`}>
+              <div className="flex items-start gap-2" onClick={() => onOpen(r.id)}>
+                <div className="min-w-0 mr-auto">
+                  <div className="text-xs text-gray-500">{r.requestNo} · raised {formatDate(r.raisedAt)}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</div>
+                  <div className="font-semibold break-words">{r.paidTo}</div>
+                  <div className="text-xs text-gray-500 break-words">{r.purpose}</div>
+                </div>
+                <div className="text-right whitespace-nowrap"><div className="font-bold">{inr(r.balance)}</div>
+                  {r.payments.length > 0 && <div className="text-[11px] text-gray-500">of {inr(r.amount)}</div>}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Avatars r={r} /><span className={`${chip} ${rej ? "bg-red-100 text-red-700" : nChip(n, r.approvals.length)}`}>{rej ? "Rejected" : `${n} of ${r.approvals.length} approved`}</span>
+                {r.neededBy && <span className="text-gray-500">needed by {formatDate(r.neededBy)}</span>}
+              </div>
+              {rej ? <div className="w-full text-center py-2.5 rounded-lg bg-gray-300 text-gray-600 text-sm font-semibold">🚫 Do not pay</div>
+                : canPay && <button onClick={() => onPay(r)} className="w-full py-2.5 rounded-lg bg-blue-600 text-white text-sm font-semibold active:bg-blue-700">₹ {r.payments.length ? "Pay balance / part" : "Mark paid"}</button>}
+            </div>
+          );
+        })}
+        {!rows.length && !rejected.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">Nothing left to pay 🎉</div>}
+      </div>
+      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-xs text-gray-500"><tr>
             <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to</th><th className="text-right px-3 py-2">To pay</th>
@@ -546,8 +627,8 @@ function PayModal({ r, me, onClose, onSaved }: { r: Req; me: Me; onClose: () => 
   };
   void me;
   return (
-    <div className="fixed inset-0 bg-black/40 z-[60] flex items-start justify-center p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg mt-10 p-5 space-y-3 text-sm">
+    <div className="fixed inset-0 bg-black/40 z-[60] flex items-start justify-center sm:p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white sm:rounded-2xl shadow-xl w-full max-w-lg min-h-full sm:min-h-0 sm:mt-10 p-4 sm:p-5 space-y-3 text-sm">
         <div className="flex items-center"><h2 className="text-lg font-bold mr-auto">Record payment · {r.requestNo}</h2><button onClick={onClose} className="text-2xl leading-none text-gray-400">&times;</button></div>
         <div className="rounded-lg p-2 bg-gray-50 text-gray-700">{r.paidTo} · request {inr(r.amount)} · paid so far <b>{inr(r.paidAmount)}</b>{r.payments.length > 0 && ` in ${r.payments.length} part(s)`} · balance <b>{inr(r.balance)}</b></div>
         {approvedThen < total ? (
@@ -556,18 +637,18 @@ function PayModal({ r, me, onClose, onSaved }: { r: Req; me: Me; onClose: () => 
             {pendingWith(r).length > 0 && <> (pending: {pendingWith(r).map((a) => a.partnerName).join(", ")})</>}. You can still pay; it will be recorded as <b>paid with {approvedThen} of {total} approvals</b> and shown in the reports.
           </div>
         ) : <div className="rounded-lg p-3 bg-green-50 border border-green-300 text-green-800">✓ All {total} partners have approved.</div>}
-        <div className="grid grid-cols-2 gap-3">
-          <label className="space-y-1"><span className="text-xs text-gray-500">Paid on *</span><input type="date" value={paidOn} min={raised} max={todayIso()} onChange={(e) => setPaidOn(e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">Amount paid now (₹) *</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="space-y-1"><span className="text-xs text-gray-500">Paid on *</span><input type="date" value={paidOn} min={raised} max={todayIso()} onChange={(e) => setPaidOn(e.target.value)} className={inp} /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Amount paid now (₹) *</span><input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={inp} /></label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Mode *</span>
-            <select value={mode} onChange={(e) => setMode(e.target.value)} className="w-full border rounded-lg px-2 py-2">{["NEFT / RTGS", "Cheque", "UPI", "Cash", "Other"].map((m) => <option key={m}>{m}</option>)}</select></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">UTR / cheque / ref no *</span><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} className="w-full border rounded-lg px-2 py-2" /></label>
-          <label className="space-y-1 col-span-2"><span className="text-xs text-gray-500">From bank account</span><input value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} maxLength={100} placeholder="e.g. HDFC current a/c" className="w-full border rounded-lg px-2 py-2" /></label>
+            <select value={mode} onChange={(e) => setMode(e.target.value)} className={inp}>{["NEFT / RTGS", "Cheque", "UPI", "Cash", "Other"].map((m) => <option key={m}>{m}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">UTR / cheque / ref no *</span><input value={reference} onChange={(e) => setReference(e.target.value)} maxLength={100} className={inp} /></label>
+          <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">From bank account</span><input value={bankAccount} onChange={(e) => setBankAccount(e.target.value)} maxLength={100} placeholder="e.g. HDFC current a/c" className={inp} /></label>
         </div>
         <p className="text-xs text-gray-500">Enter less than the balance for a part payment. The total paid can't go above {inr(r.amount)}.</p>
         {err && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700">{err}</div>}
-        <div className="flex justify-end gap-2"><button onClick={onClose} className="px-4 py-2 rounded-lg border">Cancel</button>
-          <button onClick={() => void save()} disabled={saving} className="px-4 py-2 font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Saving…" : "Save payment"}</button></div>
+        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2"><button onClick={onClose} className="px-4 py-3 sm:py-2 rounded-lg border">Cancel</button>
+          <button onClick={() => void save()} disabled={saving} className="px-4 py-3 sm:py-2 font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Saving…" : "Save payment"}</button></div>
       </div>
     </div>
   );
@@ -597,12 +678,29 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
     <section className="space-y-3">
       <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">Every fully approved request, with who approved when and how it was paid. Approvals can't be edited or deleted, so this is the record for future reviews.</div>
       <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search approved requests…" className="flex-1 min-w-[220px] border rounded-lg px-3 py-2 text-sm" />
-        <label className="text-xs text-gray-500 flex items-center gap-1">Approved from <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
-        <label className="text-xs text-gray-500 flex items-center gap-1">to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="border rounded-lg px-2 py-1.5 text-sm" /></label>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search approved requests…" className={`${inp} flex-1 min-w-[200px]`} />
+        <label className="text-xs text-gray-500 flex items-center gap-1">Approved from <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inp} w-auto sm:py-1.5`} /></label>
+        <label className="text-xs text-gray-500 flex items-center gap-1">to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inp} w-auto sm:py-1.5`} /></label>
         <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
       </div>
-      <div className="bg-white rounded-xl shadow-sm overflow-x-auto">
+      <div className="md:hidden space-y-2">
+        {rows.map((r) => (
+          <div key={r.id} onClick={() => onOpen(r.id)} className="bg-white rounded-xl shadow-sm p-3 space-y-1.5 active:bg-blue-50">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 mr-auto"><div className="text-xs text-gray-500">{r.requestNo} · approved {formatDateTime(r.fullyApprovedAt)}</div><div className="font-semibold break-words">{r.paidTo}</div></div>
+              <div className="font-bold whitespace-nowrap">{inr(r.amount)}</div>
+            </div>
+            <div className="text-xs text-gray-500 break-words">{r.purpose}</div>
+            <div className="text-xs text-gray-600">{r.approvals.map((a) => `${a.partnerName.split(" ")[0]} ✓ ${formatDate(a.actedAt).slice(0, 5)}`).join(" · ")}</div>
+            {r.payments.length ? r.payments.map((p) => (
+              <div key={p.id} className="text-xs">{formatDate(p.paidOn)} · {inr(p.amount)} · {p.reference} <span className={`${chip} ${nChip(p.approvalsAtPayment, p.partnersAtPayment)}`}>with {p.approvalsAtPayment} of {p.partnersAtPayment}</span></div>
+            )) : <div className="text-xs text-blue-700">Not paid yet</div>}
+            {r.payments.length > 0 && r.balance > 0.004 && <div className="text-xs text-indigo-700">balance {inr(r.balance)}</div>}
+          </div>
+        ))}
+        {!rows.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">No approved requests yet</div>}
+      </div>
+      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-xs text-gray-500"><tr>
             <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to / purpose</th><th className="text-right px-3 py-2">Amount</th>
@@ -775,22 +873,30 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
 
 function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void }) {
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  const [f, setF] = useState({ projectName: "", type: me.types[0], paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
+  const [f, setF] = useState({ projectName: "", type: me.types[0], typeNotes: "", paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
-  useEffect(() => { api.get<{ id: number; name: string }[]>("/projects/active").then((r) => { setProjects(r.data); if (r.data.length === 1) setF((x) => ({ ...x, projectName: r.data[0].name })); }).catch(() => {}); }, []);
+  // Arcadia is the default project; any other can still be chosen
+  useEffect(() => {
+    api.get<{ id: number; name: string }[]>("/projects/active").then((r) => {
+      setProjects(r.data);
+      const def = r.data.find((p) => /arcadia/i.test(p.name)) || (r.data.length === 1 ? r.data[0] : undefined);
+      if (def) setF((x) => (x.projectName ? x : { ...x, projectName: def.name }));
+    }).catch(() => {});
+  }, []);
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   const amt = Number(f.amount.replace(/,/g, "")) || 0;
   const submit = async () => {
     setErr("");
     if (!f.paidTo.trim()) return setErr("Enter who is being paid");
     if (!(amt > 0)) return setErr("Enter an amount greater than 0");
+    if (f.type === "Other" && !f.typeNotes.trim()) return setErr("Type is \"Other\": please write the reason in the notes box");
     if (!f.purpose.trim()) return setErr("Enter the purpose");
     if (file && file.size > 15 * 1024 * 1024) return setErr("The attachment is larger than 15 MB");
     setSaving(true);
     try {
-      let r = (await api.post<Req>("/finance-approvals", { ...f, amount: amt, neededBy: f.neededBy || null })).data;
+      let r = (await api.post<Req>("/finance-approvals", { ...f, typeNotes: f.type === "Other" ? f.typeNotes : null, amount: amt, neededBy: f.neededBy || null })).data;
       if (file) {
         const fd = new FormData(); fd.append("file", file);
         try { r = (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data; }
@@ -803,24 +909,28 @@ function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () 
   const partners = me.members.filter((m) => m.role === "PARTNER");
   return (
     <section className="grid lg:grid-cols-3 gap-4">
-      <div className="bg-white rounded-xl p-5 shadow-sm lg:col-span-2 space-y-4">
+      <div className="bg-white rounded-xl p-4 sm:p-5 shadow-sm lg:col-span-2 space-y-4">
         <h2 className="text-lg font-bold">Raise a request</h2>
         <div className="grid sm:grid-cols-2 gap-3 text-sm">
           <label className="space-y-1"><span className="text-xs text-gray-500">Project</span>
-            <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className="w-full border rounded-lg px-2 py-2"><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
+            <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className={inp}><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Type *</span>
-            <select value={f.type} onChange={(e) => set("type", e.target.value)} className="w-full border rounded-lg px-2 py-2">{me.types.map((t) => <option key={t}>{t}</option>)}</select></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">Paid to *</span><input value={f.paidTo} onChange={(e) => set("paidTo", e.target.value)} maxLength={200} placeholder="Vendor / person" className="w-full border rounded-lg px-2 py-2" /></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">Amount (₹) *</span><input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" className="w-full border rounded-lg px-2 py-2" />
+            <select value={f.type} onChange={(e) => set("type", e.target.value)} className={inp}>{me.types.map((t) => <option key={t}>{t}</option>)}</select></label>
+          {f.type === "Other" && (
+            <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Notes: reason for "Other" *</span>
+              <textarea rows={2} value={f.typeNotes} onChange={(e) => set("typeNotes", e.target.value)} maxLength={1000} placeholder="What is this payment for, and why it doesn't fit the other types" className={`${inp} border-amber-400 bg-amber-50/40`} /></label>
+          )}
+          <label className="space-y-1"><span className="text-xs text-gray-500">Paid to *</span><input value={f.paidTo} onChange={(e) => set("paidTo", e.target.value)} maxLength={200} placeholder="Vendor / person" className={inp} /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Amount (₹) *</span><input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" className={inp} />
             {amt > 0 && <span className="text-xs text-gray-500">{inr(amt)}</span>}</label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Payment mode</span>
-            <select value={f.paymentMode} onChange={(e) => set("paymentMode", e.target.value)} className="w-full border rounded-lg px-2 py-2">{me.modes.map((m) => <option key={m}>{m}</option>)}</select></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">Needed by</span><input type="date" value={f.neededBy} onChange={(e) => set("neededBy", e.target.value)} className="w-full border rounded-lg px-2 py-2" /></label>
-          <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Purpose *</span><textarea rows={2} value={f.purpose} onChange={(e) => set("purpose", e.target.value)} maxLength={2000} placeholder="e.g. Steel for C2 villas, bill no …" className="w-full border rounded-lg px-2 py-2" /></label>
-          <div className="sm:col-span-2 flex flex-wrap gap-4 items-center">
-            <span className="text-xs text-gray-500">Priority</span>
-            <label className="flex items-center gap-1"><input type="radio" checked={!f.urgent} onChange={() => set("urgent", false)} /> Normal</label>
-            <label className="flex items-center gap-1"><input type="radio" checked={f.urgent} onChange={() => set("urgent", true)} /> 🔴 Urgent</label>
+            <select value={f.paymentMode} onChange={(e) => set("paymentMode", e.target.value)} className={inp}>{me.modes.map((m) => <option key={m}>{m}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Needed by</span><input type="date" value={f.neededBy} onChange={(e) => set("neededBy", e.target.value)} className={inp} /></label>
+          <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Purpose *</span><textarea rows={2} value={f.purpose} onChange={(e) => set("purpose", e.target.value)} maxLength={2000} placeholder="e.g. Steel for C2 villas, bill no …" className={inp} /></label>
+          <div className="sm:col-span-2 flex flex-wrap gap-2 items-center">
+            <span className="text-xs text-gray-500 w-full sm:w-auto">Priority</span>
+            <button type="button" onClick={() => set("urgent", false)} className={`flex-1 sm:flex-none px-4 py-2.5 sm:py-1.5 rounded-lg border ${!f.urgent ? "bg-blue-600 text-white border-blue-600" : "border-gray-300"}`}>Normal</button>
+            <button type="button" onClick={() => set("urgent", true)} className={`flex-1 sm:flex-none px-4 py-2.5 sm:py-1.5 rounded-lg border ${f.urgent ? "bg-red-600 text-white border-red-600" : "border-gray-300"}`}>🔴 Urgent</button>
           </div>
           <label className="sm:col-span-2 border-2 border-dashed rounded-lg p-4 text-center text-gray-500 cursor-pointer hover:bg-gray-50">
             <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
@@ -828,8 +938,8 @@ function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () 
           </label>
         </div>
         {err && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">{err}</div>}
-        <div className="flex justify-end gap-2"><button onClick={onCancel} className="px-4 py-2 text-sm rounded-lg border">Cancel</button>
-          <button onClick={() => void submit()} disabled={saving || !partners.length} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Sending…" : "Submit for approval"}</button></div>
+        <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2"><button onClick={onCancel} className="px-4 py-3 sm:py-2 text-sm rounded-lg border">Cancel</button>
+          <button onClick={() => void submit()} disabled={saving || !partners.length} className="px-4 py-3 sm:py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Sending…" : "Submit for approval"}</button></div>
       </div>
       <div className="space-y-3">
         <div className="bg-white rounded-xl p-4 shadow-sm text-sm">
@@ -903,27 +1013,27 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
     : `💰 Fully paid ${inr(r.paidAmount)}${r.payments.length > 1 ? ` in ${r.payments.length} parts` : ""}`;
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl mt-6 mb-6 p-5 space-y-4">
+    <div className="fixed inset-0 bg-black/40 z-50 flex items-start justify-center sm:p-3 overflow-y-auto" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="bg-white sm:rounded-2xl shadow-xl w-full max-w-3xl min-h-full sm:min-h-0 sm:mt-6 sm:mb-6 p-4 sm:p-5 space-y-4">
         <div className="flex items-start gap-2">
           <div className="mr-auto min-w-0">
             <div className="text-xs text-gray-500">{r.requestNo} · raised {formatDateTime(r.raisedAt)} by {r.raisedByName}</div>
             <h2 className="text-lg font-bold break-words">{r.paidTo}</h2>
-            <div className="text-sm text-gray-500 break-words">{r.type} · {r.purpose}</div>
+            <div className="text-sm text-gray-500 break-words">{typeText(r)} · {r.purpose}</div>
           </div>
-          <div className="text-right"><div className="text-2xl font-bold whitespace-nowrap">{inr(r.amount)}</div>
+          <div className="text-right"><div className="text-xl sm:text-2xl font-bold whitespace-nowrap">{inr(r.amount)}</div>
             <span className={`${chip} ${STATUS_CHIP[r.status]}`}>{STATUS_LABEL[r.status]}</span>{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</div>
-          <button onClick={onClose} className="text-2xl leading-none text-gray-400 ml-2">&times;</button>
+          <button onClick={onClose} aria-label="Close" className="text-3xl sm:text-2xl leading-none text-gray-400 ml-1 -mt-1 px-1">&times;</button>
         </div>
 
-        <div className="grid sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-3 gap-2 sm:gap-3">
           {r.approvals.map((a) => {
             const look = a.decision === "APPROVED" ? ["border-green-300 bg-green-50", "✓ Approved", "text-green-700"] : a.decision === "REJECTED" ? ["border-red-300 bg-red-50", "✕ Rejected", "text-red-700"]
               : a.decision === "QUERY" ? ["border-orange-300 bg-orange-50", "❓ Query", "text-orange-700"] : ["border-gray-200 bg-gray-50", "Waiting", "text-gray-500"];
             return (
-              <div key={a.partnerUserId} className={`border rounded-xl p-3 ${look[0]}`}>
-                <div className="text-xs text-gray-500">Partner</div><div className="font-semibold">{a.partnerName}{a.partnerUserId === me.partnerUserId ? " (you)" : ""}</div>
-                <div className={`text-sm font-semibold mt-1 ${look[2]}`}>{look[1]}</div><div className="text-xs text-gray-500">{a.actedAt ? formatDateTime(a.actedAt) : "—"}</div>
+              <div key={a.partnerUserId} className={`border rounded-xl p-2 sm:p-3 min-w-0 ${look[0]}`}>
+                <div className="hidden sm:block text-xs text-gray-500">Partner</div><div className="font-semibold text-xs sm:text-base break-words">{a.partnerName}{a.partnerUserId === me.partnerUserId ? " (you)" : ""}</div>
+                <div className={`text-xs sm:text-sm font-semibold mt-1 ${look[2]}`}>{look[1]}</div><div className="text-[11px] sm:text-xs text-gray-500">{a.actedAt ? formatDateTime(a.actedAt) : "—"}</div>
                 {a.remarks && <div className="text-xs mt-1 break-words">“{a.remarks}”</div>}
               </div>
             );
@@ -931,13 +1041,13 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
         </div>
 
         {canDecide && (
-          <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 space-y-2">
+          <div className="sticky bottom-0 -mx-4 sm:mx-0 bg-blue-50 border-t sm:border border-blue-200 sm:rounded-xl p-3 space-y-2 z-10 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] sm:shadow-none">
             <div className="text-sm font-semibold">Your decision</div>
-            <textarea rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={1000} className="w-full border rounded-lg px-2 py-2 text-sm" placeholder="Remarks (required for Reject or Query)" />
-            <div className="flex flex-wrap gap-2 justify-end">
-              <button disabled={busy} onClick={() => decide("QUERY")} className="px-3 py-2 text-sm rounded-lg border border-amber-400 text-amber-800 bg-white disabled:opacity-50">❓ Query</button>
-              <button disabled={busy} onClick={() => decide("REJECTED")} className="px-3 py-2 text-sm rounded-lg border border-red-400 text-red-700 bg-white disabled:opacity-50">✕ Reject</button>
-              <button disabled={busy} onClick={() => decide("APPROVED")} className="px-4 py-2 text-sm font-semibold rounded-lg bg-green-600 text-white disabled:opacity-50">✓ Approve</button>
+            <textarea rows={2} value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={1000} className={inp} placeholder="Remarks (required for Reject or Query)" />
+            <div className="grid grid-cols-3 sm:flex sm:justify-end gap-2">
+              <button disabled={busy} onClick={() => decide("QUERY")} className="px-3 py-3 sm:py-2 text-sm rounded-lg border border-amber-400 text-amber-800 bg-white disabled:opacity-50">❓ Query</button>
+              <button disabled={busy} onClick={() => decide("REJECTED")} className="px-3 py-3 sm:py-2 text-sm rounded-lg border border-red-400 text-red-700 bg-white disabled:opacity-50">✕ Reject</button>
+              <button disabled={busy} onClick={() => decide("APPROVED")} className="px-4 py-3 sm:py-2 text-sm font-semibold rounded-lg bg-green-600 text-white disabled:opacity-50">✓ Approve</button>
             </div>
           </div>
         )}
@@ -950,7 +1060,21 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
             )}
           </div>
           {r.payments.length > 0 && (
-            <div className="overflow-x-auto"><table className="w-full text-xs mt-2"><thead className={rej ? "text-gray-300" : "text-gray-500"}><tr>
+            <div className="sm:hidden mt-2 space-y-1.5">
+              {r.payments.map((p, i) => (
+                <div key={p.id} className="border-t border-gray-200/60 pt-1.5 text-xs">
+                  <div className="flex justify-between gap-2"><span>Part {i + 1} · {formatDate(p.paidOn)}</span><b className="whitespace-nowrap">{inr(p.amount)}</b></div>
+                  <div className="flex justify-between gap-2 items-center">
+                    <span className="break-all">{p.mode} · {p.reference} · {p.recordedByName}</span>
+                    <span className={`${chip} ${nChip(p.approvalsAtPayment, p.partnersAtPayment)}`}>{p.approvalsAtPayment} of {p.partnersAtPayment}</span>
+                  </div>
+                  {me.admin && <button onClick={() => void removePayment(p)} className="text-red-500 hover:underline">remove</button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {r.payments.length > 0 && (
+            <div className="hidden sm:block overflow-x-auto"><table className="w-full text-xs mt-2"><thead className={rej ? "text-gray-300" : "text-gray-500"}><tr>
               <th className="text-left py-1">Part</th><th className="text-left">Paid on</th><th className="text-right">Amount</th><th className="text-left pl-3">Mode / ref</th><th className="text-left">By</th><th className="text-left">Approvals then</th>{me.admin && <th />}
             </tr></thead><tbody>
               {r.payments.map((p, i) => (
@@ -969,8 +1093,8 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
           <div>
             <h3 className="font-semibold mb-1">Details</h3>
             <dl className="grid grid-cols-3 gap-y-1">
-              {([["Project", r.projectName || "—"], ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
-                ["Fully approved", formatDateTime(r.fullyApprovedAt, "—")]] as [string, string][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="col-span-2">{v}</dd></div>)}
+              {([["Project", r.projectName || "—"], ...(r.typeNotes ? [["Reason (Other)", r.typeNotes]] : []), ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
+                ["Fully approved", formatDateTime(r.fullyApprovedAt, "—")]] as [string, string][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="col-span-2 break-words">{v}</dd></div>)}
             </dl>
             <div className="mt-3 space-y-1">
               {r.attachmentName ? <button onClick={() => void openAttachment()} className="text-blue-600 underline break-all text-left">📎 {r.attachmentName}</button> : <span className="text-gray-400">No attachment</span>}
@@ -993,7 +1117,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
             </ol>
             {r.status !== "WITHDRAWN" && (
               <div className="flex gap-2 mt-2">
-                <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} placeholder={r.status === "QUERY" && isRequester ? "Reply to the question…" : "Add a comment…"} className="flex-1 border rounded-lg px-2 py-1.5 text-sm" />
+                <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} placeholder={r.status === "QUERY" && isRequester ? "Reply to the question…" : "Add a comment…"} className={`${inp} flex-1 min-w-0 sm:py-1.5`} />
                 <button disabled={busy || !comment.trim()} onClick={() => void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/comment`, { text: comment })).data, "Comment added")}
                   className="px-3 py-1.5 text-sm rounded-lg bg-gray-800 text-white disabled:opacity-40">Send</button>
               </div>
