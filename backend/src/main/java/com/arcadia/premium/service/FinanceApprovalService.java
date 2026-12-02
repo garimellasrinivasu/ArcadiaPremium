@@ -27,8 +27,11 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 
 /**
@@ -66,6 +69,13 @@ public class FinanceApprovalService {
         return t;
     });
 
+    private static final int WA_WAIT_SECONDS = 15;
+    private final ExecutorService whatsAppPool = Executors.newFixedThreadPool(3, r -> {
+        Thread t = new Thread(r, "finance-whatsapp");
+        t.setDaemon(true);
+        return t;
+    });
+
     @Value("${spring.mail.username:noreply@arcadiapremium.com}")
     private String fromAddress;
     @Value("${app.finance-approvals.storage-dir:./data/finance-files}")
@@ -88,7 +98,7 @@ public class FinanceApprovalService {
     }
 
     @PreDestroy
-    void stop() { mailer.shutdown(); }
+    void stop() { mailer.shutdown(); whatsAppPool.shutdown(); }
 
     // ---------------------------------------------------------------- who is who
 
@@ -263,7 +273,6 @@ public class FinanceApprovalService {
         event(r.getId(), r.getRaisedByName(), "RAISED", "Raised for " + inr(r.getAmount()) + " to " + r.getPaidTo());
         FinanceRequest saved = r;
         afterCommit(() -> mailNewRequest(saved, partners));
-        afterCommit(() -> whatsAppNewRequest(saved, partners));
         return get(r.getId(), auth);
     }
 
@@ -666,11 +675,20 @@ public class FinanceApprovalService {
         }
     }
 
-    // WhatsApp ping to every partner whose user profile has a phone number; mail still carries the full details.
-    private void whatsAppNewRequest(FinanceRequest r, List<FinanceApprovalMember> partners) {
+    /**
+     * WhatsApp ping to every partner whose user profile has a phone number; mail still carries the full details.
+     * Called by the controller once the new request is committed, so the raiser can be told who got it. Each partner
+     * comes back as {name, status: SENT | FAILED | NO_PHONE | OFF | PENDING, error?}. Gives up waiting after
+     * WA_WAIT_SECONDS so a slow WhatsApp API can't hold the submit; whatever is still going on finishes in the background.
+     */
+    public List<Map<String, String>> whatsAppNewRequest(Long requestId) {
+        FinanceRequest r = requests.findById(requestId).orElseThrow();
+        List<FinanceApprovalMember> partners = members.findByRoleOrderBySortOrderAscIdAsc(PARTNER);
+        List<Map<String, String>> out = new ArrayList<>();
         if (!whatsApp.isConfigured()) {
             log.info("WhatsApp not configured; no WhatsApp for {}", r.getRequestNo());
-            return;
+            partners.forEach(p -> out.add(Map.of("name", p.getDisplayName(), "status", "OFF")));
+            return out;
         }
         String text = (Boolean.TRUE.equals(r.getUrgent()) ? "🔴 *URGENT* – " : "") + "*Approval needed: " + r.getRequestNo() + "*\n"
                 + "Amount: *" + inr(r.getAmount()) + "*\n"
@@ -680,15 +698,49 @@ public class FinanceApprovalService {
                 + "Purpose: " + r.getPurpose() + "\n"
                 + "Raised by: " + r.getRaisedByName() + " on " + r.getRaisedAt().format(DMY_HM) + "\n\n"
                 + "Open and approve: " + pageUrl();
+        Map<String, CompletableFuture<Map<String, Object>>> sends = new LinkedHashMap<>();
         for (FinanceApprovalMember p : partners) {
             Optional<String> phone = users.findById(p.getUserId()).filter(User::isActive).map(User::getPhone).map(FinanceApprovalService::waNumber);
             if (phone.isEmpty()) {
                 log.info("No phone number for partner {}; no WhatsApp for {}", p.getDisplayName(), r.getRequestNo());
-                continue;
+                sends.put(p.getDisplayName(), null);
+            } else {
+                sends.put(p.getDisplayName(), CompletableFuture.supplyAsync(
+                        () -> whatsApp.sendTextMessage(phone.get(), "Dear " + p.getDisplayName() + ",\n" + text), whatsAppPool));
             }
-            Map<String, Object> res = whatsApp.sendTextMessage(phone.get(), "Dear " + p.getDisplayName() + ",\n" + text);
-            log.info("Finance WhatsApp {} to {}: {}", r.getRequestNo(), p.getDisplayName(), Boolean.TRUE.equals(res.get("success")) ? "sent" : res.get("error"));
         }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WA_WAIT_SECONDS);
+        List<String> sent = new ArrayList<>(), notSent = new ArrayList<>();
+        sends.forEach((name, f) -> {
+            Map<String, String> x = new LinkedHashMap<>();
+            x.put("name", name);
+            if (f == null) {
+                x.put("status", "NO_PHONE");
+                notSent.add(name + " (no phone number)");
+            } else {
+                try {
+                    Map<String, Object> res = f.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+                    boolean ok = Boolean.TRUE.equals(res.get("success"));
+                    x.put("status", ok ? "SENT" : "FAILED");
+                    if (ok) sent.add(name);
+                    else { x.put("error", String.valueOf(res.get("error"))); notSent.add(name + " (failed)"); }
+                    log.info("Finance WhatsApp {} to {}: {}", r.getRequestNo(), name, ok ? "sent" : res.get("error"));
+                } catch (TimeoutException e) {
+                    x.put("status", "PENDING");
+                    sent.add(name + " (still sending)");
+                } catch (Exception e) {
+                    x.put("status", "FAILED");
+                    x.put("error", e.getMessage());
+                    notSent.add(name + " (failed)");
+                }
+            }
+            out.add(x);
+        });
+        if (!partners.isEmpty()) {
+            event(r.getId(), "System", "WHATSAPP", (sent.isEmpty() ? "" : "WhatsApp sent to " + String.join(", ", sent))
+                    + (sent.isEmpty() || notSent.isEmpty() ? "" : "; ") + (notSent.isEmpty() ? "" : "No WhatsApp: " + String.join(", ", notSent)));
+        }
+        return out;
     }
 
     /** Digits only with country code, as the WhatsApp Cloud API wants; bare 10-digit numbers are taken as Indian. */

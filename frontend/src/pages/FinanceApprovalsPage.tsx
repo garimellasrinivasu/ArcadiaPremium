@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
 import { formatDate, formatDateTime } from "../utils/date";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
@@ -17,6 +17,7 @@ interface Req {
   fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
   approvals: Approval[]; payments: Payment[]; paidAmount: number; balance: number;
   events?: { at: string; by: string; kind: string; text: string }[];
+  whatsApp?: { name: string; status: "SENT" | "FAILED" | "NO_PHONE" | "OFF" | "PENDING"; error?: string }[];
 }
 interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
 interface Me {
@@ -35,6 +36,18 @@ const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:0
 const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5);
 const errOf = (e: any) => e?.response?.data?.error || e?.message || "Something went wrong";
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
+/** One line per outcome of the WhatsApp sent to partners when a request is raised. */
+const whatsAppSummary = (wa: Req["whatsApp"]) => {
+  if (!wa || !wa.length) return "";
+  if (wa.every((w) => w.status === "OFF")) return "WhatsApp is not set up on the server, so only emails went out.";
+  const names = (st: string) => wa.filter((w) => w.status === st).map((w) => w.name).join(", ");
+  return [
+    names("SENT") && `✅ WhatsApp sent to ${names("SENT")}`,
+    names("PENDING") && `⏳ WhatsApp still sending to ${names("PENDING")}`,
+    names("NO_PHONE") && `⚠️ No phone number for ${names("NO_PHONE")}, so no WhatsApp`,
+    names("FAILED") && `❌ WhatsApp failed for ${names("FAILED")}`,
+  ].filter(Boolean).join("\n");
+};
 const mondayOf = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); const wd = (d.getUTCDay() + 6) % 7; return addDays(iso, -wd); };
 
 const STATUS_LABEL: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" };
@@ -97,7 +110,12 @@ export default function FinanceApprovalsPage() {
   const [detail, setDetail] = useState<Req | null>(null);
   const [payFor, setPayFor] = useState<Req | null>(null);
 
-  const flash = (t: string) => { setToast(t); window.setTimeout(() => setToast(""), 3000); };
+  const toastTimer = useRef(0);
+  const flash = (t: string, ms = 3000) => {
+    window.clearTimeout(toastTimer.current);
+    setToast(t);
+    toastTimer.current = window.setTimeout(() => setToast(""), ms);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -169,7 +187,11 @@ export default function FinanceApprovalsPage() {
       {tab === "log" && me.seesAll && <ApprovedLog reqs={reqs.filter((r) => r.status === "APPROVED")} onOpen={openDetail} />}
       {tab === "reports" && me.seesAll && <Reports reqs={reqs} partners={partners} />}
       {tab === "raise" && <RaiseForm me={me} onCancel={() => setTab("all")} onError={setError}
-        onCreated={async (r) => { flash(`${r.requestNo} sent to all partners for approval`); await load(); setTab("all"); setDetail(r); }} />}
+        onCreated={async (r) => {
+          const wa = whatsAppSummary(r.whatsApp);
+          flash(`${r.requestNo} sent to all partners for approval` + (wa ? "\n" + wa : ""), wa ? 12000 : 3000);
+          await load(); setTab("all"); setDetail(r);
+        }} />}
       {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
 
       {detail && (
@@ -184,7 +206,8 @@ export default function FinanceApprovalsPage() {
       {tab !== "raise" && (
         <button onClick={() => setTab("raise")} className="sm:hidden fixed bottom-5 right-4 z-40 px-5 py-3.5 rounded-full bg-blue-600 text-white font-semibold shadow-lg active:scale-95">+ Raise</button>
       )}
-      {toast && <div className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-sm px-4 py-2 rounded-lg shadow-lg z-[70]">{toast}</div>}
+      {toast && <div onClick={() => setToast("")} title="Tap to close"
+        className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] sm:w-auto sm:max-w-lg bg-gray-900 text-white text-sm px-4 py-2.5 rounded-lg shadow-lg z-[70] whitespace-pre-line leading-relaxed cursor-pointer">{toast}</div>}
     </div>
   );
 }

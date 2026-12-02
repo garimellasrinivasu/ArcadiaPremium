@@ -53,7 +53,21 @@ public class FinanceApprovalController {
 
     @PostMapping
     @PreAuthorize(EDIT)
-    public ResponseEntity<?> create(@RequestBody Map<String, Object> body, Authentication auth) { return run(() -> service.create(body, auth)); }
+    public ResponseEntity<?> create(@RequestBody Map<String, Object> body, Authentication auth) {
+        return run(() -> {
+            Map<String, Object> created = service.create(body, auth);
+            // Sent after create() has committed, so a WhatsApp problem can never undo the request.
+            List<Map<String, String>> wa;
+            try {
+                wa = service.whatsAppNewRequest((Long) created.get("id"));
+            } catch (RuntimeException e) {
+                wa = List.of(Map.of("name", "All partners", "status", "FAILED", "error", String.valueOf(e.getMessage())));
+            }
+            Map<String, Object> res = new LinkedHashMap<>(created);
+            res.put("whatsApp", wa);
+            return res;
+        });
+    }
 
     @PostMapping("/{id}/withdraw")
     @PreAuthorize(EDIT)
