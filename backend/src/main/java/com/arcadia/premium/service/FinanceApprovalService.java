@@ -59,6 +59,7 @@ public class FinanceApprovalService {
     private final FinanceApprovalMemberRepository members;
     private final UserRepository users;
     private final JavaMailSender mailSender;
+    private final WhatsAppService whatsApp;
     private final ExecutorService mailer = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "finance-mail");
         t.setDaemon(true);
@@ -74,7 +75,8 @@ public class FinanceApprovalService {
 
     public FinanceApprovalService(FinanceRequestRepository requests, FinanceApprovalRepository approvals,
                                   FinancePaymentRepository payments, FinanceRequestEventRepository events,
-                                  FinanceApprovalMemberRepository members, UserRepository users, JavaMailSender mailSender) {
+                                  FinanceApprovalMemberRepository members, UserRepository users, JavaMailSender mailSender,
+                                  WhatsAppService whatsApp) {
         this.requests = requests;
         this.approvals = approvals;
         this.payments = payments;
@@ -82,6 +84,7 @@ public class FinanceApprovalService {
         this.members = members;
         this.users = users;
         this.mailSender = mailSender;
+        this.whatsApp = whatsApp;
     }
 
     @PreDestroy
@@ -260,6 +263,7 @@ public class FinanceApprovalService {
         event(r.getId(), r.getRaisedByName(), "RAISED", "Raised for " + inr(r.getAmount()) + " to " + r.getPaidTo());
         FinanceRequest saved = r;
         afterCommit(() -> mailNewRequest(saved, partners));
+        afterCommit(() -> whatsAppNewRequest(saved, partners));
         return get(r.getId(), auth);
     }
 
@@ -660,6 +664,39 @@ public class FinanceApprovalService {
             emailOf(p.getUserId()).ifPresent(to -> send(to, subject,
                     "<p>Dear " + esc(p.getDisplayName()) + ",</p><p>A new payment request needs your approval.</p>" + card(r) + button("Open and approve →")));
         }
+    }
+
+    // WhatsApp ping to every partner whose user profile has a phone number; mail still carries the full details.
+    private void whatsAppNewRequest(FinanceRequest r, List<FinanceApprovalMember> partners) {
+        if (!whatsApp.isConfigured()) {
+            log.info("WhatsApp not configured; no WhatsApp for {}", r.getRequestNo());
+            return;
+        }
+        String text = (Boolean.TRUE.equals(r.getUrgent()) ? "🔴 *URGENT* – " : "") + "*Approval needed: " + r.getRequestNo() + "*\n"
+                + "Amount: *" + inr(r.getAmount()) + "*\n"
+                + "Paid to: " + r.getPaidTo() + "\n"
+                + "Type: " + r.getType() + (r.getTypeNotes() == null ? "" : " – " + r.getTypeNotes()) + "\n"
+                + (r.getProjectName() == null ? "" : "Project: " + r.getProjectName() + "\n")
+                + "Purpose: " + r.getPurpose() + "\n"
+                + "Raised by: " + r.getRaisedByName() + " on " + r.getRaisedAt().format(DMY_HM) + "\n\n"
+                + "Open and approve: " + pageUrl();
+        for (FinanceApprovalMember p : partners) {
+            Optional<String> phone = users.findById(p.getUserId()).filter(User::isActive).map(User::getPhone).map(FinanceApprovalService::waNumber);
+            if (phone.isEmpty()) {
+                log.info("No phone number for partner {}; no WhatsApp for {}", p.getDisplayName(), r.getRequestNo());
+                continue;
+            }
+            Map<String, Object> res = whatsApp.sendTextMessage(phone.get(), "Dear " + p.getDisplayName() + ",\n" + text);
+            log.info("Finance WhatsApp {} to {}: {}", r.getRequestNo(), p.getDisplayName(), Boolean.TRUE.equals(res.get("success")) ? "sent" : res.get("error"));
+        }
+    }
+
+    /** Digits only with country code, as the WhatsApp Cloud API wants; bare 10-digit numbers are taken as Indian. */
+    static String waNumber(String phone) {
+        String d = phone == null ? "" : phone.replaceAll("[^0-9]", "");
+        if (d.length() == 11 && d.startsWith("0")) d = d.substring(1);
+        if (d.length() == 10) d = "91" + d;
+        return d.length() < 11 ? null : d;
     }
 
     private void mailDecision(FinanceRequest r, String decision, String partner, String remarks) {
