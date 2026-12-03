@@ -154,6 +154,34 @@ public class FinanceApprovalController {
     }
 
     /** Admin: who are the partners (approvers) and the accounts team */
+    // ---- Type list (🏷 Types tab and "+ Add new type" while raising)
+
+    private static final String TYPES = "hasRole('ADMIN') or @pageAccess.hasAccess(authentication, 'FINANCE_APPROVAL_TYPES')";
+
+    @GetMapping("/types")
+    @PreAuthorize(TYPES)
+    public ResponseEntity<?> types() { return run(service::typeList); }
+
+    @PostMapping("/types")
+    @PreAuthorize(TYPES)
+    public ResponseEntity<?> addType(@RequestBody Map<String, Object> body, Authentication auth) { return run(() -> service.addType(body, auth)); }
+
+    @PutMapping("/types/order")
+    @PreAuthorize(TYPES)
+    public ResponseEntity<?> reorderTypes(@RequestBody Map<String, List<Object>> body) {
+        return run(() -> service.reorderTypes(body.getOrDefault("ids", List.of())));
+    }
+
+    @PutMapping("/types/{id}")
+    @PreAuthorize(TYPES)
+    public ResponseEntity<?> updateType(@PathVariable Long id, @RequestBody Map<String, Object> body, Authentication auth) {
+        return run(() -> service.updateType(id, body, auth));
+    }
+
+    @DeleteMapping("/types/{id}")
+    @PreAuthorize(TYPES)
+    public ResponseEntity<?> deleteType(@PathVariable Long id, Authentication auth) { return run(() -> service.deleteType(id, auth)); }
+
     @PutMapping("/members")
     @PreAuthorize("hasRole('ADMIN')")
     @SuppressWarnings("unchecked")

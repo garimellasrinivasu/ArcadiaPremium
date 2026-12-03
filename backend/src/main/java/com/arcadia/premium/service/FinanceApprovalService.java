@@ -49,8 +49,13 @@ public class FinanceApprovalService {
     private static final DateTimeFormatter DMY_HM = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     public static final String PARTNER = "PARTNER", ACCOUNTS = "ACCOUNTS";
     public static final String PENDING = "PENDING", APPROVED = "APPROVED", REJECTED = "REJECTED", QUERY = "QUERY", WITHDRAWN = "WITHDRAWN";
-    public static final List<String> TYPES = List.of("Vendor payment", "Contractor bill", "Advance", "Salary / wages",
-            "Petty cash / site expense", "Refund to customer", "Other");
+    /** First-run contents of the Type list; after that it's managed on the page (🏷 Types). "Other" is always last. */
+    private static final List<String> DEFAULT_TYPES = List.of("Vendor payment", "Contractor bill", "Advance", "Salary / wages",
+            "Petty cash / site expense", "Refund to customer", "Office Expenses", "Partner Expenses / Withdrawal",
+            "Labourers Payment", "Loans Given", "Loans Returned");
+    public static final String OTHER = "Other";
+    public static final String TYPES_PAGE_KEY = "FINANCE_APPROVAL_TYPES";
+    private static final int TYPE_MAX = 40;
     public static final List<String> MODES = List.of("Bank transfer (NEFT/RTGS)", "Cheque", "UPI", "Cash");
     private static final long MAX_FILE_BYTES = 15L * 1024 * 1024;
     private static final Set<String> FILE_TYPES = Set.of(".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".xlsx", ".xls", ".doc", ".docx");
@@ -61,6 +66,8 @@ public class FinanceApprovalService {
     private final FinanceRequestEventRepository events;
     private final FinanceApprovalMemberRepository members;
     private final UserRepository users;
+    private final FinanceRequestTypeRepository types;
+    private final com.arcadia.premium.security.PageAccessChecker pageAccess;
     private final JavaMailSender mailSender;
     private final WhatsAppService whatsApp;
     private final ExecutorService mailer = Executors.newSingleThreadExecutor(r -> {
@@ -86,7 +93,8 @@ public class FinanceApprovalService {
     public FinanceApprovalService(FinanceRequestRepository requests, FinanceApprovalRepository approvals,
                                   FinancePaymentRepository payments, FinanceRequestEventRepository events,
                                   FinanceApprovalMemberRepository members, UserRepository users, JavaMailSender mailSender,
-                                  WhatsAppService whatsApp) {
+                                  WhatsAppService whatsApp, FinanceRequestTypeRepository types,
+                                  com.arcadia.premium.security.PageAccessChecker pageAccess) {
         this.requests = requests;
         this.approvals = approvals;
         this.payments = payments;
@@ -95,6 +103,8 @@ public class FinanceApprovalService {
         this.users = users;
         this.mailSender = mailSender;
         this.whatsApp = whatsApp;
+        this.types = types;
+        this.pageAccess = pageAccess;
     }
 
     @PreDestroy
@@ -127,6 +137,11 @@ public class FinanceApprovalService {
         return isAdmin(auth) || isMember(auth);
     }
 
+    /** Admins, and anyone given "Finance Approval Types" in User Access Config, can change the Type list */
+    public boolean canManageTypes(Authentication auth) {
+        return isAdmin(auth) || pageAccess.hasAccess(auth, TYPES_PAGE_KEY);
+    }
+
     public boolean canPay(Authentication auth) {
         return isAdmin(auth) || memberOf(auth, ACCOUNTS).isPresent();
     }
@@ -149,7 +164,8 @@ public class FinanceApprovalService {
         m.put("seesAll", seesAll(auth));
         m.put("canPay", canPay(auth));
         m.put("email", auth.getName());
-        m.put("types", TYPES);
+        m.put("canManageTypes", canManageTypes(auth));
+        m.put("types", activeTypes());
         m.put("modes", MODES);
         m.put("members", memberList());
         return m;
@@ -246,6 +262,120 @@ public class FinanceApprovalService {
         return d;
     }
 
+    // ---------------------------------------------------------------- type list
+
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void seedTypes() {
+        if (types.count() > 0) return;
+        int i = 0;
+        for (String n : DEFAULT_TYPES) types.save(newType(n, ++i));
+        types.save(newType(OTHER, 1000));
+        log.info("Seeded {} finance request types", DEFAULT_TYPES.size() + 1);
+    }
+
+    private static FinanceRequestType newType(String name, int order) {
+        FinanceRequestType t = new FinanceRequestType();
+        t.setName(name);
+        t.setSortOrder(order);
+        return t;
+    }
+
+    /** Names that can be picked when raising, in list order, with "Other" always last */
+    public List<String> activeTypes() {
+        List<String> out = new ArrayList<>(types.findAllByOrderBySortOrderAscIdAsc().stream()
+                .filter(FinanceRequestType::isActive).map(FinanceRequestType::getName).filter(n -> !OTHER.equals(n)).toList());
+        out.add(OTHER);
+        return out;
+    }
+
+    public List<Map<String, Object>> typeList() {
+        List<FinanceRequestType> all = new ArrayList<>(types.findAllByOrderBySortOrderAscIdAsc());
+        all.sort(Comparator.comparing((FinanceRequestType t) -> OTHER.equals(t.getName())));
+        return all.stream().map(t -> {
+            Map<String, Object> x = new LinkedHashMap<>();
+            x.put("id", t.getId());
+            x.put("name", t.getName());
+            x.put("active", t.isActive());
+            x.put("used", requests.countByType(t.getName()));
+            x.put("locked", OTHER.equals(t.getName()));
+            return x;
+        }).toList();
+    }
+
+    private String typeName(Object o) {
+        String n = str(o);
+        if (n == null) throw new IllegalArgumentException("Enter the type name");
+        n = n.replaceAll("\\s+", " ");
+        if (n.length() > TYPE_MAX) throw new IllegalArgumentException("Keep the type name within " + TYPE_MAX + " letters");
+        return n;
+    }
+
+    private FinanceRequestType editableType(Long id) {
+        FinanceRequestType t = types.findById(id).orElseThrow(() -> new NoSuchElementException("Type not found"));
+        if (OTHER.equals(t.getName())) throw new IllegalArgumentException("\"Other\" is built in and can't be changed");
+        return t;
+    }
+
+    @Transactional
+    public List<Map<String, Object>> addType(Map<String, Object> b, Authentication auth) {
+        String name = typeName(b.get("name"));
+        Optional<FinanceRequestType> same = types.findByNameIgnoreCase(name);
+        if (same.isPresent()) {
+            if (same.get().isActive()) throw new IllegalArgumentException("\"" + same.get().getName() + "\" is already in the list");
+            same.get().setActive(true);   // adding a hidden type again just shows it
+            types.save(same.get());
+        } else {
+            int last = types.findAllByOrderBySortOrderAscIdAsc().stream().filter(t -> !OTHER.equals(t.getName()))
+                    .map(FinanceRequestType::getSortOrder).filter(Objects::nonNull).max(Integer::compare).orElse(0);
+            types.save(newType(name, last + 1));
+        }
+        log.info("Finance request type '{}' added by {}", name, auth.getName());
+        return typeList();
+    }
+
+    /** {"name": "...", "active": true|false}: renaming also renames it on requests already raised */
+    @Transactional
+    public List<Map<String, Object>> updateType(Long id, Map<String, Object> b, Authentication auth) {
+        FinanceRequestType t = editableType(id);
+        if (b.containsKey("name")) {
+            String name = typeName(b.get("name"));
+            if (!name.equals(t.getName())) {
+                types.findByNameIgnoreCase(name).filter(o -> !o.getId().equals(id)).ifPresent(o -> {
+                    throw new IllegalArgumentException("\"" + o.getName() + "\" is already in the list");
+                });
+                int moved = requests.renameType(t.getName(), name);
+                log.info("Finance request type '{}' renamed to '{}' by {} ({} requests updated)", t.getName(), name, auth.getName(), moved);
+                t.setName(name);
+            }
+        }
+        if (b.get("active") instanceof Boolean a) t.setActive(a);
+        types.save(t);
+        return typeList();
+    }
+
+    /** {"ids": [...]} in the wanted order */
+    @Transactional
+    public List<Map<String, Object>> reorderTypes(List<?> ids) {
+        int i = 0;
+        for (Object o : ids) {
+            Long id = Long.valueOf(String.valueOf(o));
+            FinanceRequestType t = types.findById(id).orElseThrow(() -> new NoSuchElementException("Type not found"));
+            t.setSortOrder(OTHER.equals(t.getName()) ? 1000 : ++i);
+            types.save(t);
+        }
+        return typeList();
+    }
+
+    @Transactional
+    public List<Map<String, Object>> deleteType(Long id, Authentication auth) {
+        FinanceRequestType t = editableType(id);
+        long used = requests.countByType(t.getName());
+        if (used > 0) throw new IllegalArgumentException("\"" + t.getName() + "\" is used on " + used + " request(s), so it can only be hidden");
+        types.delete(t);
+        log.info("Finance request type '{}' deleted by {}", t.getName(), auth.getName());
+        return typeList();
+    }
+
     // ---------------------------------------------------------------- raising
 
     @Transactional
@@ -278,7 +408,7 @@ public class FinanceApprovalService {
 
     private void apply(FinanceRequest r, Map<String, Object> b) {
         String type = str(b.get("type"));
-        if (type == null || !TYPES.contains(type)) throw new IllegalArgumentException("Choose the type of payment");
+        if (type == null || !activeTypes().contains(type)) throw new IllegalArgumentException("Choose the type of payment");
         String typeNotes = "Other".equals(type) ? str(b.get("typeNotes")) : null;
         if ("Other".equals(type) && typeNotes == null) throw new IllegalArgumentException("Type \"Other\": please write the reason in the notes");
         if (typeNotes != null && typeNotes.length() > 1000) throw new IllegalArgumentException("Notes are too long");

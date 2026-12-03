@@ -22,9 +22,10 @@ interface Req {
 interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
 interface Me {
   admin: boolean; partnerUserId: number | null; accounts: boolean; seesAll: boolean; canPay: boolean; email: string;
-  types: string[]; modes: string[]; members: Member[];
+  types: string[]; modes: string[]; members: Member[]; canManageTypes: boolean;
 }
-type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup";
+interface TypeRow { id: number; name: string; active: boolean; used: number; locked: boolean }
+type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup" | "types";
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -151,6 +152,7 @@ export default function FinanceApprovalsPage() {
     ...(me.seesAll ? [["pay", "💰 Payments", toPay.length] as [Tab, string, number | null]] : []),
     ["all", me.seesAll ? "📋 All Requests" : "📋 My Requests", null],
     ...(me.seesAll ? [["log", "📚 Approved Log", null], ["reports", "📅 Weekly / Monthly", null]] as [Tab, string, number | null][] : []),
+    ...(me.canManageTypes ? [["types", "🏷 Types", null] as [Tab, string, number | null]] : []),
     ...(me.admin ? [["setup", "⚙ Approvers", null] as [Tab, string, number | null]] : []),
   ];
 
@@ -186,12 +188,13 @@ export default function FinanceApprovalsPage() {
       {tab === "pay" && me.seesAll && <PaymentsTab reqs={toPay} rejected={reqs.filter((r) => r.status === "REJECTED" && r.balance > 0.004)} canPay={me.canPay} onOpen={openDetail} onPay={setPayFor} />}
       {tab === "log" && me.seesAll && <ApprovedLog reqs={reqs.filter((r) => r.status === "APPROVED")} onOpen={openDetail} />}
       {tab === "reports" && me.seesAll && <Reports reqs={reqs} partners={partners} />}
-      {tab === "raise" && <RaiseForm me={me} onCancel={() => setTab("all")} onError={setError}
+      {tab === "raise" && <RaiseForm me={me} onCancel={() => setTab("all")} onError={setError} onTypesChanged={load}
         onCreated={async (r) => {
           const wa = whatsAppSummary(r.whatsApp);
           flash(`${r.requestNo} sent to all partners for approval` + (wa ? "\n" + wa : ""), wa ? 12000 : 3000);
           await load(); setTab("all"); setDetail(r);
         }} />}
+      {tab === "types" && me.canManageTypes && <TypesSetup onChanged={load} onError={setError} />}
       {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
 
       {detail && (
@@ -914,7 +917,23 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
 
 /* ---------------------------------------------------------------- raise */
 
-function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void }) {
+function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
+  me: Me; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void; onTypesChanged: () => Promise<void>;
+}) {
+  const [newType, setNewType] = useState<string | null>(null);
+  const [addingType, setAddingType] = useState(false);
+  const addType = async () => {
+    const name = (newType || "").trim().replace(/\s+/g, " ");
+    if (!name) return;
+    setAddingType(true);
+    try {
+      const list = (await api.post<TypeRow[]>("/finance-approvals/types", { name })).data;
+      await onTypesChanged();
+      set("type", list.find((t) => t.name.toLowerCase() === name.toLowerCase())?.name || name);
+      setNewType(null);
+    } catch (e) { setErr(errOf(e)); }
+    setAddingType(false);
+  };
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
   const [f, setF] = useState({ projectName: "", type: me.types[0], typeNotes: "", paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
   const [file, setFile] = useState<File | null>(null);
@@ -958,7 +977,18 @@ function RaiseForm({ me, onCancel, onCreated, onError }: { me: Me; onCancel: () 
           <label className="space-y-1"><span className="text-xs text-gray-500">Project</span>
             <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className={inp}><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Type *</span>
-            <select value={f.type} onChange={(e) => set("type", e.target.value)} className={inp}>{me.types.map((t) => <option key={t}>{t}</option>)}</select></label>
+            <select value={newType !== null ? "__new__" : f.type} onChange={(e) => { if (e.target.value === "__new__") setNewType(""); else { setNewType(null); set("type", e.target.value); } }} className={inp}>
+              {me.types.map((t) => <option key={t}>{t}</option>)}
+              {me.canManageTypes && <option value="__new__">+ Add new type…</option>}
+            </select>
+            {newType !== null && (
+              <span className="flex gap-2 pt-1">
+                <input autoFocus value={newType} onChange={(e) => setNewType(e.target.value)} maxLength={40} placeholder="New type name"
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addType(); } }} className={inp} />
+                <button type="button" onClick={() => void addType()} disabled={addingType || !newType.trim()} className="px-3 rounded-lg bg-blue-600 text-white text-sm font-semibold disabled:opacity-50">{addingType ? "…" : "Add"}</button>
+                <button type="button" onClick={() => setNewType(null)} className="px-2 text-gray-500 text-sm">✕</button>
+              </span>
+            )}</label>
           {f.type === "Other" && (
             <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Notes: reason for "Other" *</span>
               <textarea rows={2} value={f.typeNotes} onChange={(e) => set("typeNotes", e.target.value)} maxLength={1000} placeholder="What is this payment for, and why it doesn't fit the other types" className={`${inp} border-amber-400 bg-amber-50/40`} /></label>
@@ -1181,6 +1211,79 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
 }
 
 /* ---------------------------------------------------------------- approvers set-up */
+
+function TypesSetup({ onChanged, onError }: { onChanged: () => Promise<void>; onError: (e: string) => void }) {
+  const [rows, setRows] = useState<TypeRow[] | null>(null);
+  const [name, setName] = useState("");
+  const [edit, setEdit] = useState<{ id: number; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.get<TypeRow[]>("/finance-approvals/types").then((r) => setRows(r.data)).catch((e) => onError(errOf(e))); }, [onError]);
+  const run = async (call: () => Promise<{ data: TypeRow[] }>) => {
+    setBusy(true);
+    try { setRows((await call()).data); await onChanged(); return true; }
+    catch (e) { onError(errOf(e)); return false; }
+    finally { setBusy(false); }
+  };
+  const add = async () => { if (name.trim() && await run(() => api.post("/finance-approvals/types", { name: name.trim() }))) setName(""); };
+  const rename = async () => { if (edit && edit.name.trim() && await run(() => api.put(`/finance-approvals/types/${edit.id}`, { name: edit.name.trim() }))) setEdit(null); };
+  const move = (i: number, d: number) => {
+    if (!rows) return;
+    const list = rows.filter((t) => !t.locked);
+    const j = i + d;
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    void run(() => api.put("/finance-approvals/types/order", { ids: list.map((t) => t.id) }));
+  };
+  if (!rows) return <div className="p-4 text-sm text-gray-500">Loading…</div>;
+  const movable = rows.filter((t) => !t.locked);
+  return (
+    <section className="bg-white rounded-xl p-4 sm:p-5 shadow-sm space-y-4 max-w-3xl">
+      <div>
+        <h2 className="text-lg font-bold">Payment types</h2>
+        <p className="text-xs text-gray-500">This is the Type list in Raise a request. Hidden types stay on old requests but can't be picked. A type can be deleted only if no request uses it. Renaming also renames it on requests already raised.</p>
+      </div>
+      <div className="flex gap-2">
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder="New type, e.g. Office Expenses"
+          onKeyDown={(e) => { if (e.key === "Enter") void add(); }} className={inp} />
+        <button onClick={() => void add()} disabled={busy || !name.trim()} className="px-4 rounded-lg bg-blue-600 text-white text-sm font-semibold whitespace-nowrap disabled:opacity-50">+ Add</button>
+      </div>
+      <ul className="divide-y border rounded-lg">
+        {rows.map((t) => {
+          const i = movable.findIndex((x) => x.id === t.id);
+          return (
+            <li key={t.id} className={`flex flex-wrap items-center gap-2 px-3 py-2.5 text-sm ${t.active ? "" : "bg-gray-50 text-gray-400"}`}>
+              {!t.locked && (
+                <span className="flex flex-col -my-1">
+                  <button onClick={() => move(i, -1)} disabled={busy || i === 0} className="text-sm leading-none px-2 py-0.5 disabled:opacity-20" title="Move up">▲</button>
+                  <button onClick={() => move(i, 1)} disabled={busy || i === movable.length - 1} className="text-sm leading-none px-2 py-0.5 disabled:opacity-20" title="Move down">▼</button>
+                </span>
+              )}
+              {edit?.id === t.id ? (
+                <span className="flex gap-2 flex-1 min-w-[200px]">
+                  <input autoFocus value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} maxLength={40}
+                    onKeyDown={(e) => { if (e.key === "Enter") void rename(); if (e.key === "Escape") setEdit(null); }} className="flex-1 border border-gray-300 rounded-lg px-2 py-1.5 text-base sm:text-sm" />
+                  <button onClick={() => void rename()} disabled={busy} className="text-blue-600 font-semibold">Save</button>
+                  <button onClick={() => setEdit(null)} className="text-gray-500">✕</button>
+                </span>
+              ) : (
+                <span className="flex-1 min-w-[140px] font-medium">{t.name}{t.locked && <span className="ml-2 text-xs text-gray-400 font-normal">built in, always last</span>}{!t.active && <span className="ml-2 text-xs font-normal">(hidden)</span>}</span>
+              )}
+              <span className="text-xs text-gray-500 whitespace-nowrap">{t.used} request{t.used === 1 ? "" : "s"}</span>
+              {!t.locked && edit?.id !== t.id && (
+                <span className="flex gap-3 text-xs">
+                  <button onClick={() => setEdit({ id: t.id, name: t.name })} disabled={busy} className="text-blue-600 hover:underline">Rename</button>
+                  <button onClick={() => void run(() => api.put(`/finance-approvals/types/${t.id}`, { active: !t.active }))} disabled={busy} className="text-gray-700 hover:underline">{t.active ? "Hide" : "Show"}</button>
+                  {t.used === 0 && <button onClick={() => { if (window.confirm(`Delete the type "${t.name}"?`)) void run(() => api.delete(`/finance-approvals/types/${t.id}`)); }} disabled={busy} className="text-red-600 hover:underline">Delete</button>}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-gray-500">To let someone manage this list, tick <b>Finance Approval Types</b> for them in User Access Config. Admins can always manage it.</p>
+    </section>
+  );
+}
 
 function MembersSetup({ me, onSaved, onError }: { me: Me; onSaved: () => Promise<void>; onError: (e: string) => void }) {
   const [users, setUsers] = useState<{ id: number; email: string; firstName: string; lastName: string }[]>([]);
