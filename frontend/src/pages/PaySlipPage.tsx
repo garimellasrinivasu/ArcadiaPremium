@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import {
   employeeService,
   paySlipService,
@@ -6,8 +6,115 @@ import {
   type PaySlipDto,
   type CreateEmployeeRequest,
   type CreatePaySlipRequest,
+  type EmployeeImportRow,
 } from "../services/paySlipService";
 import { formatDate as displayDate } from "../utils/date";
+import { downloadXlsxBook, loadSheetJS } from "../utils/sheetjs";
+
+/* ─────────── employee Excel export / import ─────────── */
+
+type EmpKey = keyof CreateEmployeeRequest;
+/** Column order of the export, which is also the import template */
+const EMP_COLS: [EmpKey, string, "text" | "date" | "num"][] = [
+  ["employeeId", "Employee ID", "text"], ["name", "Name", "text"], ["designation", "Designation", "text"],
+  ["department", "Department", "text"], ["dateOfJoining", "Date of Joining", "date"], ["panNo", "PAN No", "text"],
+  ["email", "Email", "text"], ["phone", "Phone", "text"], ["basicSalary", "Basic Salary", "num"], ["hra", "HRA", "num"],
+  ["specialAllowances", "Special Allowances", "num"], ["pfPercentage", "PF %", "num"], ["esiPercentage", "ESI %", "num"],
+  ["professionalTax", "Professional Tax", "num"],
+];
+const headerKey = (h: string) => h.toLowerCase().replace(/[^a-z0-9%]/g, "");
+/** Header text in the file → field, so "Emp ID", "Basic", "PF%" etc. also work */
+const EMP_HEADER: Record<string, EmpKey> = {
+  ...Object.fromEntries(EMP_COLS.map(([k, label]) => [headerKey(label), k])),
+  empid: "employeeId", employeecode: "employeeId", empcode: "employeeId", id: "employeeId", employeename: "name",
+  doj: "dateOfJoining", dateofjoin: "dateOfJoining", joiningdate: "dateOfJoining", pan: "panNo", pannumber: "panNo",
+  mobile: "phone", phoneno: "phone", mobileno: "phone", emailid: "email", basic: "basicSalary", splallow: "specialAllowances",
+  specialallowance: "specialAllowances", pf: "pfPercentage", esi: "esiPercentage", pt: "professionalTax",
+};
+
+/** yyyy-mm-dd, dd/mm/yyyy or dd-mm-yyyy → yyyy-mm-dd; null if it isn't a real date */
+function toIsoDate(v: string): string | null {
+  let y: number, m: number, d: number;
+  let x = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (x) { y = +x[1]; m = +x[2]; d = +x[3]; }
+  else if ((x = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/))) { d = +x[1]; m = +x[2]; y = +x[3]; }
+  else return null;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return null;
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+interface ImportPreviewRow { line: number; row: EmployeeImportRow; status: "new" | "update" | "error"; problems: string[]; reactivate?: boolean }
+
+async function exportEmployees(employees: EmployeeDto[], template = false) {
+  const head = EMP_COLS.map(([, label]) => label);
+  const body = template ? [] : employees.map((e) => EMP_COLS.map(([k, , t]) => {
+    const v = e[k as keyof EmployeeDto] as unknown;
+    if (v == null || v === "") return null;
+    if (t === "num") return Number(v);
+    if (t === "date") return displayDate(String(v));
+    return String(v);
+  }));
+  const notes = [
+    ["How to import"],
+    ["Fill one row per employee on the Employees sheet, keeping the column headings."],
+    ["Rows are matched on Employee ID: a new ID adds the employee, an existing ID updates that employee."],
+    ["A blank cell keeps the value already saved, so you can fill only the columns you want to change."],
+    ["Date of Joining: dd/mm/yyyy. Salary columns are monthly amounts in rupees; PF % and ESI % are percentages."],
+    ["Name is required for new employees. Deactivated employees in the file are made active again."],
+  ];
+  await downloadXlsxBook(template ? "Employees_Import_Template.xlsx" : `Employees_${new Date().toISOString().slice(0, 10)}.xlsx`,
+    [{ name: "Employees", rows: [head, ...body] }, { name: "How to import", rows: notes }]);
+}
+
+async function readEmployeeFile(file: File, existing: { employeeId: string; active: boolean }[]): Promise<ImportPreviewRow[]> {
+  const XLSX = await loadSheetJS();
+  // Raw cell values: a real Excel date stays a day number, read below without any time-zone shift
+  const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+  const sheetName = wb.SheetNames.find((n: string) => /employee/i.test(n)) || wb.SheetNames[0];
+  const raw: Record<string, unknown>[] = XLSX.utils.sheet_to_json(wb.Sheets[sheetName], { defval: "", raw: true });
+  if (!raw.length) throw new Error("No rows found in the first sheet");
+  const cols = Object.keys(raw[0]);
+  const map = new Map<string, EmpKey>();
+  cols.forEach((c) => { const k = EMP_HEADER[headerKey(c)]; if (k) map.set(c, k); });
+  if (![...map.values()].includes("employeeId")) throw new Error("Couldn't find an \"Employee ID\" column. Use Template to get the right headings.");
+  const types = Object.fromEntries(EMP_COLS.map(([k, , t]) => [k, t]));
+  const known = new Map(existing.map((e) => [e.employeeId.trim().toLowerCase(), e.active]));
+  const seen = new Set<string>();
+  const out: ImportPreviewRow[] = [];
+  raw.forEach((r, i) => {
+    const row: EmployeeImportRow = { employeeId: "" };
+    const problems: string[] = [];
+    map.forEach((k, col) => {
+      const cell = r[col];
+      if (types[k] === "date" && typeof cell === "number") {
+        const p = XLSX.SSF.parse_date_code(cell);
+        if (p && p.y > 1900) { row.dateOfJoining = `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`; return; }
+      }
+      const v = String(cell ?? "").trim();
+      if (!v) return;
+      if (types[k] === "num") {
+        const n = Number(v.replace(/[₹,\s%]/g, ""));
+        if (Number.isFinite(n) && n >= 0) (row as Record<string, unknown>)[k] = n;
+        else problems.push(`${EMP_COLS.find((c) => c[0] === k)![1]} "${v}" is not a number`);
+      } else if (types[k] === "date") {
+        const d = toIsoDate(v);
+        if (d) row.dateOfJoining = d; else problems.push(`Date of Joining "${v}" is not a date (use dd/mm/yyyy)`);
+      } else (row as Record<string, unknown>)[k] = v;
+    });
+    if (Object.keys(row).length === 1 && !row.employeeId) return;   // blank line
+    const id = row.employeeId.trim().toLowerCase();
+    if (!id) problems.push("Employee ID is missing");
+    else if (seen.has(id)) problems.push("Employee ID appears more than once in the file");
+    seen.add(id);
+    const isNew = !known.has(id);
+    if (isNew && !row.name) problems.push("Name is required for a new employee");
+    if (row.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email)) problems.push(`Email "${row.email}" doesn't look right`);
+    out.push({ line: i + 2, row, status: problems.length ? "error" : isNew ? "new" : "update", problems, reactivate: known.get(id) === false });
+  });
+  if (!out.length) throw new Error("No employee rows found in the file");
+  return out;
+}
 
 /* ─────────── number → Indian words helper ─────────── */
 function numberToIndianWords(n: number): string {
@@ -34,7 +141,7 @@ function numberToIndianWords(n: number): string {
 }
 
 /* ─────────── format helpers ─────────── */
-const fmt = (v: number) => v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmt = (v: number | null | undefined) => (v ?? 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const monthLabel = (m: string) => {
   if (!m) return "";
   const [y, mo] = m.split("-");
@@ -152,6 +259,32 @@ function EmployeeMasterTab({ showToast }: { showToast: (m: string) => void }) {
     pfPercentage: 0, esiPercentage: 0, professionalTax: 0,
   };
   const [form, setForm] = useState<CreateEmployeeRequest>(blank);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<{ file: string; rows: ImportPreviewRow[] } | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState("");
+
+  const onFile = async (file: File | undefined) => {
+    if (fileRef.current) fileRef.current.value = "";
+    if (!file) return;
+    setImportError("");
+    try { setPreview({ file: file.name, rows: await readEmployeeFile(file, await employeeService.allIds()) }); }
+    catch (e) { setImportError(e instanceof Error ? e.message : "Could not read the file"); setPreview({ file: file.name, rows: [] }); }
+  };
+  const doImport = async () => {
+    if (!preview) return;
+    setImporting(true);
+    setImportError("");
+    try {
+      const r = await employeeService.importAll(preview.rows.map((p) => p.row));
+      setPreview(null);
+      showToast(`Imported: ${r.created} added, ${r.updated} updated`);
+      load();
+    } catch (e: any) {
+      setImportError(e?.response?.data?.error || e?.message || "Import failed");
+    }
+    setImporting(false);
+  };
 
   const load = useCallback(async () => {
     try {
@@ -208,8 +341,14 @@ function EmployeeMasterTab({ showToast }: { showToast: (m: string) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
-        <p className="text-sm text-gray-500">{employees.length} employees</p>
+      <div className="flex flex-wrap justify-between items-center gap-2">
+        <p className="text-sm text-gray-500 mr-auto">{employees.length} employees</p>
+        <button onClick={() => void exportEmployees(employees)} disabled={!employees.length}
+          className="px-3 py-2 border border-green-600 text-green-700 text-sm rounded-lg hover:bg-green-50 disabled:opacity-40">⬇ Export Excel</button>
+        <button onClick={() => fileRef.current?.click()}
+          className="px-3 py-2 border border-arcadia-600 text-arcadia-700 text-sm rounded-lg hover:bg-arcadia-50">⬆ Import Excel</button>
+        <button onClick={() => void exportEmployees([], true)} className="px-2 py-2 text-sm text-blue-600 hover:underline">Template</button>
+        <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
         <button
           onClick={() => { setForm(blank); setEditId(null); setShowForm(true); }}
           className="px-4 py-2 bg-arcadia-600 text-white text-sm rounded-lg hover:bg-arcadia-700"
@@ -217,6 +356,72 @@ function EmployeeMasterTab({ showToast }: { showToast: (m: string) => void }) {
           + Add Employee
         </button>
       </div>
+
+      {/* Import preview */}
+      {preview && (() => {
+        const counts = { new: 0, update: 0, error: 0 };
+        preview.rows.forEach((r) => counts[r.status]++);
+        return (
+          <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-2 sm:p-4">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[92vh] flex flex-col">
+              <div className="p-4 sm:p-5 border-b space-y-1">
+                <h2 className="text-lg font-bold text-arcadia-800">Import employees</h2>
+                <p className="text-xs text-gray-500 break-all">{preview.file}</p>
+                {preview.rows.length > 0 && (
+                  <p className="text-sm">
+                    <span className="text-green-700 font-semibold">{counts.new} new</span> ·{" "}
+                    <span className="text-blue-700 font-semibold">{counts.update} to update</span>
+                    {counts.error > 0 && <> · <span className="text-red-700 font-semibold">{counts.error} with problems</span></>}
+                    <span className="text-gray-500"> · blank cells keep the saved value</span>
+                  </p>
+                )}
+              </div>
+              <div className="overflow-auto flex-1 p-2 sm:p-4">
+                {importError && <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">{importError}</div>}
+                {preview.rows.length > 0 && (
+                  <table className="w-full text-sm">
+                    <thead className="bg-arcadia-50 text-xs text-arcadia-700 sticky top-0">
+                      <tr>{["Row", "Status", "Emp ID", "Name", "Designation", "Basic", "HRA", "Spl. Allow"].map((h) => <th key={h} className="px-2 py-1.5 text-left">{h}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {preview.rows.map((p) => [
+                        <tr key={p.line} className={`align-top ${p.status === "error" ? "bg-red-50" : "border-b"}`}>
+                          <td className="px-2 py-1.5 text-gray-500">{p.line}</td>
+                          <td className="px-2 py-1.5 whitespace-nowrap">
+                            {p.status === "new" && <span className="text-green-700 font-medium">New</span>}
+                            {p.status === "update" && <span className="text-blue-700 font-medium">{p.reactivate ? "Update + re-activate" : "Update"}</span>}
+                            {p.status === "error" && <span className="text-red-700 font-medium">Problem</span>}
+                          </td>
+                          <td className="px-2 py-1.5 font-medium">{p.row.employeeId}</td>
+                          <td className="px-2 py-1.5">{p.row.name ?? <span className="text-gray-400">—</span>}</td>
+                          <td className="px-2 py-1.5">{p.row.designation ?? ""}</td>
+                          <td className="px-2 py-1.5 text-right">{p.row.basicSalary != null ? fmt(p.row.basicSalary) : ""}</td>
+                          <td className="px-2 py-1.5 text-right">{p.row.hra != null ? fmt(p.row.hra) : ""}</td>
+                          <td className="px-2 py-1.5 text-right">{p.row.specialAllowances != null ? fmt(p.row.specialAllowances) : ""}</td>
+                        </tr>,
+                        p.status === "error" && (
+                          <tr key={`${p.line}-why`} className="bg-red-50 border-b">
+                            <td />
+                            <td colSpan={7} className="px-2 pb-2 text-xs text-red-700">{p.problems.join(" · ")}</td>
+                          </tr>
+                        ),
+                      ])}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+              <div className="p-3 sm:p-4 border-t flex flex-wrap justify-end items-center gap-3">
+                {counts.error > 0 && <span className="text-xs text-red-700 mr-auto">Fix the rows marked in red in the file and import again.</span>}
+                <button onClick={() => { setPreview(null); setImportError(""); }} className="px-4 py-2 text-sm text-gray-600 hover:text-gray-800">Cancel</button>
+                <button onClick={() => void doImport()} disabled={importing || counts.error > 0 || preview.rows.length === 0}
+                  className="px-4 py-2 bg-arcadia-600 text-white text-sm rounded-lg hover:bg-arcadia-700 disabled:opacity-50">
+                  {importing ? "Importing…" : `Import ${counts.new + counts.update} employee${counts.new + counts.update === 1 ? "" : "s"}`}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Form modal */}
       {showForm && (

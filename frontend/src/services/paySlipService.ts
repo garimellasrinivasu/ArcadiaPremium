@@ -99,7 +99,17 @@ export const employeeService = {
 
   delete: (id: number) =>
     api.delete(`/employees/${id}`).then((r) => r.data),
+
+  /** All Employee IDs, deactivated ones too */
+  allIds: () =>
+    api.get<{ employeeId: string; active: boolean }[]>("/employees/ids").then((r) => r.data),
+
+  /** Excel import: matched on employeeId; null/blank fields keep what's already saved */
+  importAll: (rows: EmployeeImportRow[]) =>
+    api.post<{ created: number; updated: number }>("/employees/import", rows).then((r) => r.data),
 };
+
+export type EmployeeImportRow = { [K in keyof CreateEmployeeRequest]?: CreateEmployeeRequest[K] | null } & { employeeId: string };
 
 export const paySlipService = {
   create: (req: CreatePaySlipRequest) =>

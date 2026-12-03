@@ -32,6 +32,23 @@ public class EmployeeController {
         }
     }
 
+    @GetMapping("/ids")
+    @PreAuthorize("hasAnyRole('ADMIN','PARTNER') or @pageAccess.hasAccess(authentication, 'PAY_SLIPS')")
+    public ResponseEntity<?> allIds() {
+        return ResponseEntity.ok(service.allIds());
+    }
+
+    /** Excel import from the Employee Master tab: list of employees, matched on Employee ID */
+    @PostMapping("/import")
+    @PreAuthorize("hasAnyRole('ADMIN','PARTNER') or @pageAccess.hasAccess(authentication, 'PAY_SLIPS')")
+    public ResponseEntity<?> importAll(@RequestBody List<CreateEmployeeRequest> rows) {
+        try {
+            return ResponseEntity.ok(service.importAll(rows));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
     @GetMapping
     @PreAuthorize("hasAnyRole('ADMIN','PARTNER') or @pageAccess.hasAccess(authentication, 'PAY_SLIPS')")
     public ResponseEntity<List<EmployeeDto>> getAll() {
