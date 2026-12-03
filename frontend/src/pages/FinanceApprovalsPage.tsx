@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import api from "../services/api";
 import { formatDate, formatDateTime } from "../utils/date";
+import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
 
 /* ---------------------------------------------------------------- types */
 
-interface Approval { partnerUserId: number; partnerName: string; decision: string; remarks: string | null; actedAt: string | null }
-interface Payment {
+export interface Approval { partnerUserId: number; partnerName: string; decision: string; remarks: string | null; actedAt: string | null }
+export interface Payment {
   id: number; paidOn: string; amount: number; mode: string; reference: string; bankAccount: string | null;
   approvalsAtPayment: number; partnersAtPayment: number; recordedByName: string; recordedAt: string;
 }
-interface Req {
+export interface Req {
   id: number; requestNo: string; projectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
   paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
   raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
@@ -19,7 +20,7 @@ interface Req {
   events?: { at: string; by: string; kind: string; text: string }[];
   whatsApp?: { name: string; status: "SENT" | "FAILED" | "NO_PHONE" | "OFF" | "PENDING"; error?: string }[];
 }
-interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
+export interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
 interface Me {
   admin: boolean; partnerUserId: number | null; accounts: boolean; seesAll: boolean; canPay: boolean; email: string;
   types: string[]; modes: string[]; members: Member[]; canManageTypes: boolean;
@@ -110,6 +111,7 @@ export default function FinanceApprovalsPage() {
   const [tab, setTab] = useState<Tab>("dash");
   const [detail, setDetail] = useState<Req | null>(null);
   const [payFor, setPayFor] = useState<Req | null>(null);
+  const [showDeck, setShowDeck] = useState(false);
 
   const toastTimer = useRef(0);
   const flash = (t: string, ms = 3000) => {
@@ -160,6 +162,7 @@ export default function FinanceApprovalsPage() {
     <div className="space-y-3 sm:space-y-4 max-w-7xl pb-24 sm:pb-0">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-lg sm:text-2xl font-bold text-gray-800 mr-auto leading-tight">💳 Finance Payments Vs Approvals</h1>
+        {me.seesAll && <button onClick={() => setShowDeck(true)} className="px-3 sm:px-4 py-2 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 hover:bg-blue-50">📽 Presentation</button>}
         <button onClick={() => setTab("raise")} className="hidden sm:inline-block px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>
       </div>
 
@@ -194,6 +197,7 @@ export default function FinanceApprovalsPage() {
           flash(`${r.requestNo} sent to all partners for approval` + (wa ? "\n" + wa : ""), wa ? 12000 : 3000);
           await load(); setTab("all"); setDetail(r);
         }} />}
+      {showDeck && me.seesAll && <DeckDialog reqs={reqs} partners={partners} onClose={() => setShowDeck(false)} onError={setError} />}
       {tab === "types" && me.canManageTypes && <TypesSetup onChanged={load} onError={setError} />}
       {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
 
@@ -429,6 +433,51 @@ function PeriodFilter({ value, onChange, label = "Date" }: { value: Period; onCh
         </>
       )}
       {(preset || value.mode === "week") && shown && <span className="text-xs text-gray-500 whitespace-nowrap">{shown}</span>}
+    </div>
+  );
+}
+
+const PERIOD_NAME: Record<PeriodMode, string> = {
+  "": "All dates", today: "Today", yesterday: "Yesterday", thisWeek: "This week", lastWeek: "Last week",
+  thisMonth: "This month", lastMonth: "Last month", day: "", week: "Week", range: "",
+};
+function periodLabel(p: Period): string {
+  const [from, to] = periodRange(p);
+  if (!from && !to) return "All dates";
+  const dates = from === to ? formatDate(from) : `${from ? formatDate(from) : "start"} – ${to ? formatDate(to) : "today"}`;
+  return PERIOD_NAME[p.mode] ? `${PERIOD_NAME[p.mode]} (${dates})` : dates;
+}
+
+/** Choose a period, then view the slides on screen or download them as PowerPoint */
+function DeckDialog({ reqs, partners, onClose, onError }: { reqs: Req[]; partners: Member[]; onClose: () => void; onError: (e: string) => void }) {
+  const [period, setPeriod] = useState<Period>({ mode: "thisMonth", a: "", b: "" });
+  const [viewing, setViewing] = useState<Deck | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const make = () => { const [from, to] = periodRange(period); return buildDeck(reqs, partners, from, to, periodLabel(period)); };
+  const download = async (deck: Deck) => {
+    setDownloading(true);
+    try { await downloadDeck(deck); }
+    catch (e) { onError(`Could not create the PowerPoint: ${errOf(e)}`); }
+    setDownloading(false);
+  };
+  if (viewing) return <DeckViewer deck={viewing} onClose={onClose} onDownload={() => void download(viewing)} downloading={downloading} />;
+  const [from, to] = periodRange(period);
+  const count = reqs.filter((r) => (!from || day(r.raisedAt) >= from) && (!to || day(r.raisedAt) <= to) && r.status !== "WITHDRAWN").length;
+  return (
+    <div className="fixed inset-0 z-[75] bg-black/40 flex items-end sm:items-center justify-center" onClick={onClose}>
+      <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div>
+          <h2 className="text-lg font-bold">📽 Presentation</h2>
+          <p className="text-sm text-gray-500">12 slides: how the approval flow works, then the numbers for the period you choose (requests raised in it), what's waiting, what's to pay and what needs attention.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2"><PeriodFilter value={period} onChange={setPeriod} label="Raised" /></div>
+        <p className="text-sm text-gray-600">{periodLabel(period)} · {count} request{count === 1 ? "" : "s"}</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button onClick={onClose} className="px-4 py-2.5 sm:py-2 text-sm text-gray-600">Cancel</button>
+          <button onClick={() => void download(make())} disabled={downloading} className="px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 disabled:opacity-50">{downloading ? "Preparing…" : "⬇ Download PPT"}</button>
+          <button onClick={() => setViewing(make())} className="px-4 py-2.5 sm:py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white">▶ View</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -757,13 +806,23 @@ function PayModal({ r, me, onClose, onSaved }: { r: Req; me: Me; onClose: () => 
 function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => void }) {
   const [q, setQ] = useState("");
   const [period, setPeriod] = useState<Period>(NO_PERIOD);
+  // "" = all three, i.e. the date the request became fully approved; otherwise that partner's own approval date
+  const [by, setBy] = useState("");
   const [from, to] = periodRange(period);
+  const approvers = useMemo(() => {
+    const m = new Map<number, string>();
+    reqs.forEach((r) => r.approvals.forEach((a) => { if (!m.has(a.partnerUserId)) m.set(a.partnerUserId, a.partnerName); }));
+    return [...m].map(([id, name]) => ({ id, name }));
+  }, [reqs]);
+  const byName = approvers.find((a) => String(a.id) === by)?.name;
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
+    const when = (r: Req) => (by ? r.approvals.find((a) => String(a.partnerUserId) === by && a.decision === "APPROVED")?.actedAt : r.fullyApprovedAt) || "";
     return reqs.filter((r) => (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
-      && (!from || day(r.fullyApprovedAt) >= from) && (!to || day(r.fullyApprovedAt) <= to))
-      .sort((a, b) => (b.fullyApprovedAt || "").localeCompare(a.fullyApprovedAt || ""));
-  }, [reqs, q, from, to]);
+      && (!by || !!when(r))
+      && (!from || day(when(r)) >= from) && (!to || day(when(r)) <= to))
+      .sort((a, b) => when(b).localeCompare(when(a)));
+  }, [reqs, q, from, to, by]);
   const partnerNames = [...new Set(rows.flatMap((r) => r.approvals.map((a) => a.partnerName)))];
   const exportExcel = async () => {
     const actions = rows.flatMap((r) => [
@@ -777,7 +836,11 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
       <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">Every fully approved request, with who approved when and how it was paid. Approvals can't be edited or deleted, so this is the record for future reviews.</div>
       <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search approved requests…" className={`${inp} flex-1 min-w-[200px]`} />
-        <div className="w-full sm:w-auto"><PeriodFilter value={period} onChange={setPeriod} label="Approved" /></div>
+        <select value={by} onChange={(e) => setBy(e.target.value)} className={`${inp} sm:w-auto`} title="Whose approval date the date filter looks at">
+          <option value="">Approved by: all three</option>
+          {approvers.map((a) => <option key={a.id} value={a.id}>Approved by {a.name}</option>)}
+        </select>
+        <div className="w-full sm:w-auto"><PeriodFilter value={period} onChange={setPeriod} label={byName ? `${byName} approved` : "Fully approved"} /></div>
         <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
       </div>
       <div className="md:hidden space-y-2">
@@ -801,7 +864,7 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
         <table className="w-full text-sm">
           <thead className="bg-gray-50 text-xs text-gray-500"><tr>
             <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to / purpose</th><th className="text-right px-3 py-2">Amount</th>
-            {partnerNames.map((n) => <th key={n} className="text-left px-3 py-2 whitespace-nowrap">{n}</th>)}
+            {partnerNames.map((n) => <th key={n} className={`text-left px-3 py-2 whitespace-nowrap ${n === byName ? "bg-blue-100 text-blue-800" : ""}`}>{n}</th>)}
             <th className="text-left px-3 py-2">Fully approved</th><th className="text-left px-3 py-2">Payment</th>
           </tr></thead>
           <tbody>
@@ -810,7 +873,7 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}<div className="text-xs text-gray-500 font-normal">{formatDate(r.raisedAt)} · {r.raisedByName}</div></td>
                 <td className="px-3 py-2 min-w-[200px]">{r.paidTo}<div className="text-xs text-gray-500">{r.purpose}</div></td>
                 <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
-                {partnerNames.map((n) => { const a = r.approvals.find((x) => x.partnerName === n); return <td key={n} className="px-3 py-2 text-xs whitespace-nowrap">{a?.actedAt ? `✓ ${formatDateTime(a.actedAt)}` : "—"}</td>; })}
+                {partnerNames.map((n) => { const a = r.approvals.find((x) => x.partnerName === n); return <td key={n} className={`px-3 py-2 text-xs whitespace-nowrap ${n === byName ? "bg-blue-50 font-semibold" : ""}`}>{a?.actedAt ? `✓ ${formatDateTime(a.actedAt)}` : "—"}</td>; })}
                 <td className="px-3 py-2 text-xs whitespace-nowrap">{formatDateTime(r.fullyApprovedAt)}</td>
                 <td className="px-3 py-2 text-xs min-w-[220px]">
                   {r.payments.length ? r.payments.map((p) => (
@@ -820,7 +883,7 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
                 </td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={6 + partnerNames.length} className="p-6 text-center text-gray-400">No approved requests yet</td></tr>}
+            {!rows.length && <tr><td colSpan={6 + partnerNames.length} className="p-6 text-center text-gray-400">{reqs.length ? "No approved requests match" : "No approved requests yet"}</td></tr>}
           </tbody>
         </table>
       </div>
