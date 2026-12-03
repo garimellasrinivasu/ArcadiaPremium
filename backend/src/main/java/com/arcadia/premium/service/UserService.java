@@ -95,6 +95,15 @@ public class UserService {
         if (request.getRoleId() != null) {
             Role role = roleRepository.findById(request.getRoleId())
                     .orElseThrow(() -> new RuntimeException("Role not found with id: " + request.getRoleId()));
+            boolean wasAdmin = user.getRole() != null && "ADMIN".equals(user.getRole().getName());
+            if (wasAdmin && !"ADMIN".equals(role.getName())) {
+                if ("admin@arcadiapremium.com".equalsIgnoreCase(user.getEmail())) {
+                    throw new RuntimeException("The built-in admin account must keep the ADMIN role.");
+                }
+                long admins = userRepository.findAll().stream()
+                        .filter(u -> u.getRole() != null && "ADMIN".equals(u.getRole().getName())).count();
+                if (admins <= 1) throw new RuntimeException("This is the only ADMIN user, so its role can't be changed.");
+            }
             user.setRole(role);
         }
         if (request.getAllowedPages() != null) {

@@ -42,12 +42,17 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        // FORCE RESET ADMIN PASSWORD FOR LOCAL TESTING
-        userRepository.findByEmail("admin@arcadiapremium.com").ifPresent(admin -> {
-            admin.setPassword(passwordEncoder.encode("admin123"));
-            userRepository.save(admin);
-            log.info("FORCED RESET: admin@arcadiapremium.com password has been reset to 'admin123'");
-        });
+        // The built-in admin must always stay ADMIN: Edit User swaps a user's single role, and changing this account's
+        // role once left the app with nobody able to open the admin pages.
+        userRepository.findByEmail("admin@arcadiapremium.com").ifPresent(admin ->
+                roleRepository.findByName("ADMIN").ifPresent(adminRole -> {
+                    if (admin.getRole() == null || !"ADMIN".equals(admin.getRole().getName())) {
+                        String was = admin.getRole() == null ? "none" : admin.getRole().getName();
+                        admin.setRole(adminRole);
+                        userRepository.save(admin);
+                        log.warn("Restored ADMIN role on admin@arcadiapremium.com (was {})", was);
+                    }
+                }));
 
         if (roleRepository.count() > 0) {
             log.info("Database already seeded — skipping role/user seeding.");
