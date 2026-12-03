@@ -380,6 +380,59 @@ function toSheet(name: string, rows: Record<string, unknown>[]): SheetSpec {
   return { name, rows: [headers, ...rows.map((r) => headers.map((h) => (r[h] as string | number | null) ?? ""))] };
 }
 
+/* ---------------------------------------------------------------- date period filter */
+
+type PeriodMode = "" | "today" | "yesterday" | "thisWeek" | "lastWeek" | "thisMonth" | "lastMonth" | "day" | "week" | "range";
+interface Period { mode: PeriodMode; a: string; b: string }
+const NO_PERIOD: Period = { mode: "", a: "", b: "" };
+const monthStart = (iso: string) => iso.slice(0, 8) + "01";
+const monthEnd = (iso: string) => { const d = new Date(iso.slice(0, 8) + "01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
+
+/** [from, to] (yyyy-mm-dd, inclusive, "" = open) for a period; weeks run Monday to Sunday */
+function periodRange(p: Period): [string, string] {
+  const t = todayIso();
+  switch (p.mode) {
+    case "today": return [t, t];
+    case "yesterday": return [addDays(t, -1), addDays(t, -1)];
+    case "thisWeek": return [mondayOf(t), addDays(mondayOf(t), 6)];
+    case "lastWeek": return [addDays(mondayOf(t), -7), addDays(mondayOf(t), -1)];
+    case "thisMonth": return [monthStart(t), monthEnd(t)];
+    case "lastMonth": { const lm = addDays(monthStart(t), -1); return [monthStart(lm), lm]; }
+    case "day": return p.a ? [p.a, p.a] : ["", ""];
+    case "week": return p.a ? [mondayOf(p.a), addDays(mondayOf(p.a), 6)] : ["", ""];
+    case "range": return [p.a, p.b];
+    default: return ["", ""];
+  }
+}
+
+function PeriodFilter({ value, onChange, label = "Date" }: { value: Period; onChange: (p: Period) => void; label?: string }) {
+  const [from, to] = periodRange(value);
+  const shown = from && to ? (from === to ? formatDate(from) : `${formatDate(from)} – ${formatDate(to)}`) : "";
+  const preset = !["", "day", "week", "range"].includes(value.mode);
+  return (
+    <div className="col-span-2 flex flex-wrap items-center gap-2">
+      <select value={value.mode} onChange={(e) => onChange({ mode: e.target.value as PeriodMode, a: value.a || todayIso(), b: value.b })} className={`${inp} sm:w-auto`}>
+        <option value="">{label}: all dates</option>
+        <option value="today">Today</option><option value="yesterday">Yesterday</option>
+        <option value="thisWeek">This week</option><option value="lastWeek">Last week</option>
+        <option value="thisMonth">This month</option><option value="lastMonth">Last month</option>
+        <option value="day">A date…</option><option value="week">A week…</option><option value="range">Between dates…</option>
+      </select>
+      {(value.mode === "day" || value.mode === "week") && (
+        <label className="text-xs text-gray-500 flex items-center gap-1">{value.mode === "week" ? "Any day in the week" : "Date"}
+          <input type="date" value={value.a} onChange={(e) => onChange({ ...value, a: e.target.value })} className={`${inp} w-auto sm:py-1.5`} /></label>
+      )}
+      {value.mode === "range" && (
+        <>
+          <label className="text-xs text-gray-500 flex items-center gap-1">From <input type="date" value={value.a} max={value.b || undefined} onChange={(e) => onChange({ ...value, a: e.target.value })} className={`${inp} w-auto sm:py-1.5`} /></label>
+          <label className="text-xs text-gray-500 flex items-center gap-1">To <input type="date" value={value.b} min={value.a || undefined} onChange={(e) => onChange({ ...value, b: e.target.value })} className={`${inp} w-auto sm:py-1.5`} /></label>
+        </>
+      )}
+      {(preset || value.mode === "week") && shown && <span className="text-xs text-gray-500 whitespace-nowrap">{shown}</span>}
+    </div>
+  );
+}
+
 function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   reqs: Req[]; me: Me; partners: Member[]; mine: boolean; onOpen: (id: number) => void;
   onDone: (msg: string) => Promise<void>; onError: (e: string) => void;
@@ -389,14 +442,14 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   const [fPaid, setFPaid] = useState("");
   const [fType, setFType] = useState("");
   const [fWith, setFWith] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [period, setPeriod] = useState<Period>(NO_PERIOD);
+  const [from, to] = periodRange(period);
   const [sortK, setSortK] = useState("raised");
   const [dir, setDir] = useState(-1);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [showF, setShowF] = useState(false);
-  const nF = [fStatus, fPaid, fType, fWith, from, to].filter(Boolean).length;
+  const nF = [fStatus, fPaid, fType, fWith, period.mode].filter(Boolean).length;
 
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -481,14 +534,13 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
               <option value="">Pending with: anyone</option>{partners.map((p) => <option key={p.userId} value={p.userId}>{p.displayName}</option>)}
             </select>
           )}
-          <label className="text-xs text-gray-500 flex flex-col sm:flex-row sm:items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inp} sm:w-auto sm:py-1.5`} /></label>
-          <label className="text-xs text-gray-500 flex flex-col sm:flex-row sm:items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inp} sm:w-auto sm:py-1.5`} /></label>
+          <PeriodFilter value={period} onChange={setPeriod} label="Raised" />
           <select value={`${sortK}:${dir}`} onChange={(e) => { const [k, d] = e.target.value.split(":"); setSortK(k); setDir(Number(d)); }} className={`${inp} col-span-2 md:hidden`}>
             <option value="raised:-1">Sort: newest first</option><option value="raised:1">Sort: oldest first</option>
             <option value="amt:-1">Sort: amount, high to low</option><option value="amt:1">Sort: amount, low to high</option>
             <option value="need:1">Sort: needed by, soonest</option><option value="status:1">Sort: approval status</option><option value="paid:-1">Sort: most paid</option>
           </select>
-          {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setFrom(""); setTo(""); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
+          {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setPeriod(NO_PERIOD); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
         </div>
       </div>
       {sel.size > 0 && (
@@ -704,8 +756,8 @@ function PayModal({ r, me, onClose, onSaved }: { r: Req; me: Me; onClose: () => 
 
 function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => void }) {
   const [q, setQ] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [period, setPeriod] = useState<Period>(NO_PERIOD);
+  const [from, to] = periodRange(period);
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     return reqs.filter((r) => (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
@@ -725,8 +777,7 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
       <div className="rounded-xl p-3 text-sm border border-dashed border-amber-400 bg-amber-50 text-amber-900">Every fully approved request, with who approved when and how it was paid. Approvals can't be edited or deleted, so this is the record for future reviews.</div>
       <div className="bg-white rounded-xl p-3 shadow-sm flex flex-wrap gap-2 items-center">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search approved requests…" className={`${inp} flex-1 min-w-[200px]`} />
-        <label className="text-xs text-gray-500 flex items-center gap-1">Approved from <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className={`${inp} w-auto sm:py-1.5`} /></label>
-        <label className="text-xs text-gray-500 flex items-center gap-1">to <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className={`${inp} w-auto sm:py-1.5`} /></label>
+        <div className="w-full sm:w-auto"><PeriodFilter value={period} onChange={setPeriod} label="Approved" /></div>
         <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 py-2 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50">⬇ Excel</button>
       </div>
       <div className="md:hidden space-y-2">
