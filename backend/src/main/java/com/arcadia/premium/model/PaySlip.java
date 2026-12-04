@@ -43,6 +43,10 @@ public class PaySlip {
     @Column(name = "paid_date")
     private LocalDate paidDate;
 
+    /** Days of leave taken in the month (half days allowed). */
+    @Column(name = "no_of_leaves", precision = 5, scale = 1)
+    private BigDecimal noOfLeaves;
+
     // Earnings
     @Column(name = "basic", precision = 15, scale = 2)
     private BigDecimal basic;
@@ -71,6 +75,10 @@ public class PaySlip {
 
     @Column(name = "advances", precision = 15, scale = 2)
     private BigDecimal advances;
+
+    /** Loss of pay for the leave days; part of the total deductions. */
+    @Column(name = "loss_of_pay", precision = 15, scale = 2)
+    private BigDecimal lossOfPay;
 
     @Column(name = "total_deductions", precision = 15, scale = 2)
     private BigDecimal totalDeductions;
@@ -135,6 +143,12 @@ public class PaySlip {
 
     public LocalDate getPaidDate() { return paidDate; }
     public void setPaidDate(LocalDate paidDate) { this.paidDate = paidDate; }
+
+    public BigDecimal getNoOfLeaves() { return noOfLeaves; }
+    public void setNoOfLeaves(BigDecimal noOfLeaves) { this.noOfLeaves = noOfLeaves; }
+
+    public BigDecimal getLossOfPay() { return lossOfPay; }
+    public void setLossOfPay(BigDecimal lossOfPay) { this.lossOfPay = lossOfPay; }
 
     public BigDecimal getBasic() { return basic; }
     public void setBasic(BigDecimal basic) { this.basic = basic; }

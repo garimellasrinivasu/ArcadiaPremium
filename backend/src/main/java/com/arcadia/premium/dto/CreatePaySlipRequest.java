@@ -19,6 +19,9 @@ public class CreatePaySlipRequest {
 
     private LocalDate paidDate;
 
+    private BigDecimal noOfLeaves;
+    private BigDecimal lossOfPay;
+
     private BigDecimal basic;
     private BigDecimal hra;
     private BigDecimal specialAllowances;
@@ -41,6 +44,12 @@ public class CreatePaySlipRequest {
 
     public LocalDate getPaidDate() { return paidDate; }
     public void setPaidDate(LocalDate paidDate) { this.paidDate = paidDate; }
+
+    public BigDecimal getNoOfLeaves() { return noOfLeaves; }
+    public void setNoOfLeaves(BigDecimal noOfLeaves) { this.noOfLeaves = noOfLeaves; }
+
+    public BigDecimal getLossOfPay() { return lossOfPay; }
+    public void setLossOfPay(BigDecimal lossOfPay) { this.lossOfPay = lossOfPay; }
 
     public BigDecimal getBasic() { return basic; }
     public void setBasic(BigDecimal basic) { this.basic = basic; }

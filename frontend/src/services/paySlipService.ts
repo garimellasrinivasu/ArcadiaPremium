@@ -49,6 +49,8 @@ export interface PaySlipDto {
   payMonth: string;
   workingDays: number;
   paidDate: string;
+  noOfLeaves: number | null;
+  lossOfPay: number | null;
   basic: number;
   hra: number;
   specialAllowances: number;
@@ -74,6 +76,8 @@ export interface CreatePaySlipRequest {
   payMonth: string;
   workingDays: number;
   paidDate?: string;
+  noOfLeaves?: number;
+  lossOfPay?: number;
   basic?: number;
   hra?: number;
   specialAllowances?: number;
@@ -133,6 +137,11 @@ export const paySlipService = {
   delete: (id: number) =>
     api.delete(`/payslips/${id}`).then((r) => r.data),
 
-  sendEmail: (id: number, email: string) =>
-    api.post(`/payslips/${id}/send-email`, null, { params: { email } }).then((r) => r.data),
+  /** Emails the pay slip PDF. Without an email it goes to the employee's email in Employee Master. */
+  sendEmail: (id: number, email?: string) =>
+    api.post<{ message: string; sentTo: string }>(`/payslips/${id}/send-email`, null, { params: email ? { email } : {} }).then((r) => r.data),
+
+  /** The pay slip as a PDF file (the same file that is emailed) */
+  pdf: (id: number) =>
+    api.get<Blob>(`/payslips/${id}/pdf`, { responseType: "blob" }).then((r) => r.data),
 };

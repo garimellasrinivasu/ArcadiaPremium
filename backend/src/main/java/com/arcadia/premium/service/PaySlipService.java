@@ -37,41 +37,7 @@ public class PaySlipService {
         entity.setDepartment(employee.getDepartment());
         entity.setDateOfJoining(employee.getDateOfJoining());
         entity.setPanNo(employee.getPanNo());
-        entity.setPayMonth(req.getPayMonth());
-        entity.setWorkingDays(req.getWorkingDays());
-        entity.setPaidDate(req.getPaidDate());
-
-        // Earnings
-        BigDecimal basic = req.getBasic() != null ? req.getBasic() : BigDecimal.ZERO;
-        BigDecimal hra = req.getHra() != null ? req.getHra() : BigDecimal.ZERO;
-        BigDecimal specialAllowances = req.getSpecialAllowances() != null ? req.getSpecialAllowances() : BigDecimal.ZERO;
-
-        entity.setBasic(basic);
-        entity.setHra(hra);
-        entity.setSpecialAllowances(specialAllowances);
-
-        BigDecimal grossSalary = basic.add(hra).add(specialAllowances);
-        entity.setGrossSalary(grossSalary);
-
-        // Deductions
-        BigDecimal pf = req.getProvidentFund() != null ? req.getProvidentFund() : BigDecimal.ZERO;
-        BigDecimal esi = req.getEsi() != null ? req.getEsi() : BigDecimal.ZERO;
-        BigDecimal professionalTax = req.getProfessionalTax() != null ? req.getProfessionalTax() : BigDecimal.ZERO;
-        BigDecimal tds = req.getTds() != null ? req.getTds() : BigDecimal.ZERO;
-        BigDecimal advances = req.getAdvances() != null ? req.getAdvances() : BigDecimal.ZERO;
-
-        entity.setProvidentFund(pf);
-        entity.setEsi(esi);
-        entity.setProfessionalTax(professionalTax);
-        entity.setTds(tds);
-        entity.setAdvances(advances);
-
-        BigDecimal totalDeductions = pf.add(esi).add(professionalTax).add(tds).add(advances);
-        entity.setTotalDeductions(totalDeductions);
-
-        BigDecimal netSalary = grossSalary.subtract(totalDeductions);
-        entity.setNetSalary(netSalary);
-        entity.setNetSalaryInWords(convertToWords(netSalary));
+        applyAmounts(entity, req);
 
         entity.setStatus("DRAFT");
         entity.setCreatedBy(createdBy);
@@ -117,39 +83,7 @@ public class PaySlipService {
         entity.setDepartment(employee.getDepartment());
         entity.setDateOfJoining(employee.getDateOfJoining());
         entity.setPanNo(employee.getPanNo());
-        entity.setPayMonth(req.getPayMonth());
-        entity.setWorkingDays(req.getWorkingDays());
-        entity.setPaidDate(req.getPaidDate());
-
-        BigDecimal basic = req.getBasic() != null ? req.getBasic() : BigDecimal.ZERO;
-        BigDecimal hra = req.getHra() != null ? req.getHra() : BigDecimal.ZERO;
-        BigDecimal specialAllowances = req.getSpecialAllowances() != null ? req.getSpecialAllowances() : BigDecimal.ZERO;
-
-        entity.setBasic(basic);
-        entity.setHra(hra);
-        entity.setSpecialAllowances(specialAllowances);
-
-        BigDecimal grossSalary = basic.add(hra).add(specialAllowances);
-        entity.setGrossSalary(grossSalary);
-
-        BigDecimal pf = req.getProvidentFund() != null ? req.getProvidentFund() : BigDecimal.ZERO;
-        BigDecimal esi = req.getEsi() != null ? req.getEsi() : BigDecimal.ZERO;
-        BigDecimal professionalTax = req.getProfessionalTax() != null ? req.getProfessionalTax() : BigDecimal.ZERO;
-        BigDecimal tds = req.getTds() != null ? req.getTds() : BigDecimal.ZERO;
-        BigDecimal advances = req.getAdvances() != null ? req.getAdvances() : BigDecimal.ZERO;
-
-        entity.setProvidentFund(pf);
-        entity.setEsi(esi);
-        entity.setProfessionalTax(professionalTax);
-        entity.setTds(tds);
-        entity.setAdvances(advances);
-
-        BigDecimal totalDeductions = pf.add(esi).add(professionalTax).add(tds).add(advances);
-        entity.setTotalDeductions(totalDeductions);
-
-        BigDecimal netSalary = grossSalary.subtract(totalDeductions);
-        entity.setNetSalary(netSalary);
-        entity.setNetSalaryInWords(convertToWords(netSalary));
+        applyAmounts(entity, req);
 
         return PaySlipDto.fromEntity(repository.save(entity));
     }
@@ -167,6 +101,55 @@ public class PaySlipService {
         entity.setSentAt(LocalDateTime.now());
         entity.setSentTo(email);
         return PaySlipDto.fromEntity(repository.save(entity));
+    }
+
+    private static BigDecimal orZero(BigDecimal v) { return v != null ? v : BigDecimal.ZERO; }
+
+    /**
+     * Copies the month, days and amounts onto the pay slip and works out the totals:
+     * gross = basic + HRA + special allowances; total deductions = PF + ESI + PT + TDS + advances + LOP;
+     * net = gross - total deductions.
+     */
+    private void applyAmounts(PaySlip entity, CreatePaySlipRequest req) {
+        BigDecimal leaves = orZero(req.getNoOfLeaves());
+        if (leaves.signum() < 0) throw new RuntimeException("No. of leaves can't be negative.");
+        if (req.getWorkingDays() != null && leaves.compareTo(BigDecimal.valueOf(req.getWorkingDays())) > 0)
+            throw new RuntimeException("No. of leaves can't be more than the working days.");
+
+        entity.setPayMonth(req.getPayMonth());
+        entity.setWorkingDays(req.getWorkingDays());
+        entity.setPaidDate(req.getPaidDate());
+        entity.setNoOfLeaves(leaves);
+
+        BigDecimal basic = orZero(req.getBasic());
+        BigDecimal hra = orZero(req.getHra());
+        BigDecimal specialAllowances = orZero(req.getSpecialAllowances());
+        entity.setBasic(basic);
+        entity.setHra(hra);
+        entity.setSpecialAllowances(specialAllowances);
+        BigDecimal grossSalary = basic.add(hra).add(specialAllowances);
+        entity.setGrossSalary(grossSalary);
+
+        BigDecimal pf = orZero(req.getProvidentFund());
+        BigDecimal esi = orZero(req.getEsi());
+        BigDecimal professionalTax = orZero(req.getProfessionalTax());
+        BigDecimal tds = orZero(req.getTds());
+        BigDecimal advances = orZero(req.getAdvances());
+        BigDecimal lop = orZero(req.getLossOfPay());
+        if (lop.signum() < 0) throw new RuntimeException("Loss of pay can't be negative.");
+        entity.setProvidentFund(pf);
+        entity.setEsi(esi);
+        entity.setProfessionalTax(professionalTax);
+        entity.setTds(tds);
+        entity.setAdvances(advances);
+        entity.setLossOfPay(lop);
+
+        BigDecimal totalDeductions = pf.add(esi).add(professionalTax).add(tds).add(advances).add(lop);
+        entity.setTotalDeductions(totalDeductions);
+
+        BigDecimal netSalary = grossSalary.subtract(totalDeductions);
+        entity.setNetSalary(netSalary);
+        entity.setNetSalaryInWords(convertToWords(netSalary));
     }
 
     private String convertToWords(BigDecimal amount) {

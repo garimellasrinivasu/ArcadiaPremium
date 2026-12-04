@@ -149,6 +149,47 @@ const monthLabel = (m: string) => {
   return `${months[parseInt(mo)]} - ${y}`;
 };
 
+/** Server error text (the API returns { error }) or a fallback */
+function errMsg(err: unknown, fallback: string): string {
+  const e = err as { response?: { data?: { error?: string } } };
+  return e?.response?.data?.error || (err instanceof Error ? err.message : fallback);
+}
+
+const MON_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+
+/** Pay month choices: Jan of last year to Dec of this year, as "2026-Jan" labels with "2026-01" values */
+function payMonthOptions(): { value: string; label: string }[] {
+  const y = new Date().getFullYear();
+  const out: { value: string; label: string }[] = [];
+  for (const yr of [y - 1, y]) {
+    MON_SHORT.forEach((m, i) => out.push({ value: `${yr}-${String(i + 1).padStart(2, "0")}`, label: `${yr}-${m}` }));
+  }
+  return out;
+}
+
+/** Number of days in a "YYYY-MM" month (28–31) */
+function daysInMonth(payMonth: string): number {
+  const [y, m] = payMonth.split("-").map(Number);
+  return y && m ? new Date(y, m, 0).getDate() : 30;
+}
+
+/** Loss of pay for the leave days: gross ÷ working days × leaves, rounded to the rupee */
+function calcLop(gross: number, workingDays: number, leaves: number): number {
+  if (!workingDays || !leaves || leaves <= 0) return 0;
+  return Math.round((gross / workingDays) * leaves);
+}
+
+async function downloadPaySlipPdf(slip: { id: number; employeeName: string; payMonth: string }) {
+  const blob = await paySlipService.pdf(slip.id);
+  const [yr, mo] = slip.payMonth.split("-");
+  const months = ["","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `PaySlip_${slip.employeeName.replace(/[^A-Za-z0-9]+/g, "_")}_${months[parseInt(mo)] || mo}_${yr}.pdf`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
 /* ─────────── Letterhead logo ───────────
    Embedded as a data URL so it is already in the page when the print dialog opens. */
 let logoSrc = `${window.location.origin}/arcadia-logo.png`;
@@ -200,15 +241,19 @@ export default function PaySlipPage() {
   const [tab, setTab] = useState<Tab>("generate");
   const [toast, setToast] = useState<string | null>(null);
 
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), msg.length > 60 ? 7000 : 3500);
   }, []);
+  const isError = !!toast && /fail|can't|cannot|not |no email|invalid|error/i.test(toast);
 
   return (
     <div className="space-y-4">
       {toast && (
-        <div className="fixed top-4 right-4 z-[100] bg-green-600 text-white px-5 py-3 rounded-lg shadow-lg text-sm font-medium">
+        <div onClick={() => setToast(null)}
+          className={`fixed top-4 right-4 z-[100] ${isError ? "bg-red-600" : "bg-green-600"} text-white px-5 py-3 rounded-lg shadow-lg text-sm font-medium max-w-md cursor-pointer`}>
           {toast}
         </div>
       )}
@@ -528,7 +573,9 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
   });
-  const [workingDays, setWorkingDays] = useState(26);
+  const monthOptions = payMonthOptions();
+  // Working days = number of days in the selected month, set automatically
+  const workingDays = daysInMonth(payMonth);
   const [paidDate, setPaidDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [basic, setBasic] = useState(0);
   const [hra, setHra] = useState(0);
@@ -538,7 +585,12 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
   const [profTax, setProfTax] = useState(0);
   const [tds, setTds] = useState(0);
   const [advances, setAdvances] = useState(0);
+  const [leaves, setLeaves] = useState(0);
+  const [lop, setLop] = useState(0);
+  const [lopEdited, setLopEdited] = useState(false); // typed by hand: stop auto-calculating
   const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [savedId, setSavedId] = useState<number | null>(null); // saved slip for this employee + month
 
   useEffect(() => {
     employeeService.getAll().then(setEmployees).catch(() => {});
@@ -558,28 +610,67 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
       setProfTax(selectedEmp.professionalTax || 0);
       setTds(0);
       setAdvances(0);
+      setLeaves(0);
+      setLop(0);
+      setLopEdited(false);
     }
   }, [selectedEmp]);
 
+  // A different employee or month is a different pay slip
+  useEffect(() => { setSavedId(null); }, [selectedEmpId, payMonth]);
+
   const gross = basic + hra + splAllow;
-  const totalDed = pf + esiAmt + profTax + tds + advances;
+  // LOP follows gross ÷ working days × leaves until it is typed by hand
+  useEffect(() => {
+    if (!lopEdited) setLop(calcLop(gross, workingDays, leaves));
+  }, [gross, workingDays, leaves, lopEdited]);
+
+  const totalDed = pf + esiAmt + profTax + tds + advances + lop;
   const net = gross - totalDed;
+  const leavesError = leaves < 0 ? "Can't be negative" : leaves > workingDays ? "More than the working days" : "";
+  const empEmail = selectedEmp?.email?.trim() || "";
+
+  /** Saves the slip (updates it if already saved for this employee + month) and returns it */
+  const save = async () => {
+    const req: CreatePaySlipRequest = {
+      employeeId: selectedEmpId, payMonth, workingDays, paidDate,
+      noOfLeaves: leaves, lossOfPay: lop,
+      basic, hra, specialAllowances: splAllow,
+      providentFund: pf, esi: esiAmt, professionalTax: profTax, tds, advances,
+    };
+    const slip = savedId ? await paySlipService.update(savedId, req) : await paySlipService.create(req);
+    setSavedId(slip.id);
+    return slip;
+  };
 
   const handleGenerate = async () => {
     if (!selectedEmpId || !payMonth) { showToast("Select employee and month"); return; }
+    if (leavesError) { showToast(`No. of Leaves: ${leavesError.toLowerCase()}`); return; }
     setSaving(true);
     try {
-      const req: CreatePaySlipRequest = {
-        employeeId: selectedEmpId, payMonth, workingDays, paidDate,
-        basic, hra, specialAllowances: splAllow,
-        providentFund: pf, esi: esiAmt, professionalTax: profTax, tds, advances,
-      };
-      await paySlipService.create(req);
-      showToast("Pay Slip generated successfully!");
+      const wasSaved = !!savedId;
+      await save();
+      showToast(wasSaved ? "Pay Slip updated" : "Pay Slip generated successfully!");
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "Failed to generate");
+      showToast(errMsg(err, "Failed to generate"));
     }
     setSaving(false);
+  };
+
+  const handleSendMail = async () => {
+    if (!selectedEmp) return;
+    if (!empEmail) { showToast(`No email is set for ${selectedEmp.name}. Add it in Employee Master → Edit.`); return; }
+    if (leavesError) { showToast(`No. of Leaves: ${leavesError.toLowerCase()}`); return; }
+    if (!confirm(`Save this pay slip and email it as a PDF to ${empEmail}?`)) return;
+    setSending(true);
+    try {
+      const slip = await save();
+      const r = await paySlipService.sendEmail(slip.id);
+      showToast(`Pay slip PDF emailed to ${r.sentTo}`);
+    } catch (err: unknown) {
+      showToast(errMsg(err, "Failed to send email"));
+    }
+    setSending(false);
   };
 
   const handlePrintPreview = () => {
@@ -588,7 +679,7 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
       employeeName: selectedEmp.name, employeeId: selectedEmpId,
       designation: selectedEmp.designation, department: selectedEmp.department,
       dateOfJoining: selectedEmp.dateOfJoining, panNo: selectedEmp.panNo,
-      payMonth, workingDays, paidDate,
+      payMonth, workingDays, paidDate, noOfLeaves: leaves, lossOfPay: lop,
       basic, hra, specialAllowances: splAllow, grossSalary: gross,
       providentFund: pf, esi: esiAmt, professionalTax: profTax, tds, advances,
       totalDeductions: totalDed, netSalary: net,
@@ -619,13 +710,24 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Pay Month *</label>
-          <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <select value={payMonth} onChange={(e) => setPayMonth(e.target.value)}
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white">
+            {monthOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
         </div>
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-1">Working Days</label>
-          <input type="number" value={workingDays} onChange={(e) => setWorkingDays(parseInt(e.target.value) || 0)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <input type="number" value={workingDays} readOnly tabIndex={-1}
+            title="Set automatically from the number of days in the pay month"
+            className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-700 cursor-not-allowed" />
+          <p className="text-[11px] text-gray-500 mt-0.5">Days in {monthOptions.find((o) => o.value === payMonth)?.label ?? payMonth}</p>
+          <label className="block text-xs font-medium text-gray-600 mb-1 mt-3">No. of Leaves</label>
+          <input type="number" min={0} step={0.5} value={leaves || ""} placeholder="0"
+            onChange={(e) => setLeaves(parseFloat(e.target.value) || 0)}
+            className={`w-full border rounded-lg px-3 py-2 text-sm ${leavesError ? "border-red-400" : "border-gray-300"}`} />
+          {leavesError
+            ? <p className="text-[11px] text-red-600 mt-0.5">{leavesError}</p>
+            : <p className="text-[11px] text-gray-500 mt-0.5">Paid days: {workingDays - leaves}</p>}
         </div>
       </div>
 
@@ -677,6 +779,20 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
                     className="w-40 border border-gray-300 rounded px-3 py-1.5 text-sm text-right" />
                 </div>
               ))}
+              <div className="flex items-center justify-between">
+                <div>
+                  <label className="text-sm text-gray-600">Loss Of Pay (LOP)</label>
+                  <p className="text-[11px] text-gray-400">
+                    {lopEdited
+                      ? <button type="button" onClick={() => setLopEdited(false)} className="text-blue-600 hover:underline">↺ Auto-calculate</button>
+                      : leaves > 0 && workingDays > 0
+                        ? `${fmt(gross)} ÷ ${workingDays} days × ${leaves} leave${leaves === 1 ? "" : "s"}`
+                        : "Gross ÷ working days × leaves"}
+                  </p>
+                </div>
+                <input type="number" value={lop || ""} onChange={(e) => { setLopEdited(true); setLop(parseFloat(e.target.value) || 0); }}
+                  className="w-40 border border-gray-300 rounded px-3 py-1.5 text-sm text-right" />
+              </div>
               <div className="flex items-center justify-between font-bold text-red-800 border-t border-red-200 pt-2">
                 <span>TOTAL DEDUCTIONS</span>
                 <span>{fmt(totalDed)}</span>
@@ -688,6 +804,7 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
           <div className="bg-arcadia-50 rounded-lg p-4 flex flex-col sm:flex-row justify-between items-center gap-2">
             <div>
               <span className="text-lg font-bold text-arcadia-800">NET SALARY: {fmt(net)}</span>
+              <p className="text-xs text-gray-500">Gross Salary {fmt(gross)} − Total Deductions {fmt(totalDed)}</p>
               <p className="text-xs text-gray-500 mt-0.5">Rupees In Words: {numberToIndianWords(net)}</p>
             </div>
             <div>
@@ -706,11 +823,24 @@ function GeneratePaySlipTab({ showToast }: { showToast: (m: string) => void }) {
               </svg>
               Print / Save PDF
             </button>
-            <button onClick={handleGenerate} disabled={saving}
+            <button onClick={handleGenerate} disabled={saving || sending}
               className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-arcadia-600 hover:bg-arcadia-700 text-white rounded-lg disabled:opacity-50">
-              {saving ? "Saving..." : "Save Pay Slip"}
+              {saving ? "Saving..." : savedId ? "Update Pay Slip" : "Save Pay Slip"}
+            </button>
+            <button onClick={handleSendMail} disabled={saving || sending}
+              title={empEmail ? `Email the pay slip PDF to ${empEmail}` : "No email set for this employee"}
+              className="flex items-center gap-1.5 px-4 py-2 text-sm font-medium bg-purple-600 hover:bg-purple-700 text-white rounded-lg disabled:opacity-50">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+              {sending ? "Sending..." : "Send Mail"}
             </button>
           </div>
+          <p className="text-xs text-right -mt-3 text-gray-500">
+            {empEmail
+              ? <>Send Mail saves the pay slip and emails it as a PDF to <strong>{empEmail}</strong></>
+              : <span className="text-red-600">No email set for {selectedEmp.name}: add it in Employee Master → Edit to use Send Mail.</span>}
+          </p>
         </>
       )}
     </div>
@@ -725,7 +855,11 @@ function PaySlipHistoryTab({ showToast }: { showToast: (m: string) => void }) {
   const [loading, setLoading] = useState(true);
   const [filterMonth, setFilterMonth] = useState("");
   const [sendingId, setSendingId] = useState<number | null>(null);
-  const [emailModal, setEmailModal] = useState<{ id: number; email: string } | null>(null);
+  const [emailModal, setEmailModal] = useState<{ id: number; email: string; name: string } | null>(null);
+  const [employees, setEmployees] = useState<EmployeeDto[]>([]);
+
+  useEffect(() => { employeeService.getAll().then(setEmployees).catch(() => {}); }, []);
+  const configuredEmail = (empId: string) => employees.find((e) => e.employeeId === empId)?.email?.trim() || "";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -752,12 +886,12 @@ function PaySlipHistoryTab({ showToast }: { showToast: (m: string) => void }) {
     if (!emailModal) return;
     setSendingId(emailModal.id);
     try {
-      await paySlipService.sendEmail(emailModal.id, emailModal.email);
-      showToast("Pay Slip emailed successfully!");
+      const r = await paySlipService.sendEmail(emailModal.id, emailModal.email.trim() || undefined);
+      showToast(`Pay slip PDF emailed to ${r.sentTo}`);
       setEmailModal(null);
       load();
     } catch (err: unknown) {
-      showToast(err instanceof Error ? err.message : "Failed to send email");
+      showToast(errMsg(err, "Failed to send email"));
     }
     setSendingId(null);
   };
@@ -790,6 +924,7 @@ function PaySlipHistoryTab({ showToast }: { showToast: (m: string) => void }) {
         <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl shadow-xl w-full max-w-md p-6 space-y-4">
             <h3 className="text-lg font-bold text-arcadia-800">Send Pay Slip via Email</h3>
+            <p className="text-sm text-gray-600">The pay slip of <strong>{emailModal.name}</strong> goes as a PDF attachment.</p>
             <div>
               <label className="block text-sm text-gray-600 mb-1">Employee Email</label>
               <input type="email" value={emailModal.email}
@@ -838,7 +973,9 @@ function PaySlipHistoryTab({ showToast }: { showToast: (m: string) => void }) {
                   <td className="px-3 py-2">
                     <div className="flex gap-2">
                       <button onClick={() => handlePrint(s)} className="text-blue-600 hover:underline text-xs">Print</button>
-                      <button onClick={() => setEmailModal({ id: s.id, email: s.sentTo || "" })}
+                      <button onClick={() => downloadPaySlipPdf(s).catch((e) => showToast(errMsg(e, "Failed to download PDF")))}
+                        className="text-blue-600 hover:underline text-xs">PDF</button>
+                      <button onClick={() => setEmailModal({ id: s.id, email: configuredEmail(s.employeeId) || s.sentTo || "", name: s.employeeName })}
                         className="text-purple-600 hover:underline text-xs">Email</button>
                       <button onClick={() => handleDelete(s.id)} className="text-red-600 hover:underline text-xs">Delete</button>
                     </div>
@@ -869,6 +1006,8 @@ interface PaySlipData {
   payMonth: string;
   workingDays: number;
   paidDate: string;
+  noOfLeaves?: number | null;
+  lossOfPay?: number | null;
   basic: number;
   hra: number;
   specialAllowances: number;
@@ -941,6 +1080,8 @@ function buildPaySlipHtml(data: PaySlipData): string {
     <div class="info-cell"><span class="label">Department:</span><span class="value">${data.department}</span></div>
     <div class="info-cell"><span class="label">Working Days:</span><span class="value">${data.workingDays}</span></div>
     <div class="info-cell"><span class="label">PAN No:</span><span class="value">${data.panNo}</span></div>
+    <div class="info-cell"><span class="label">No. of Leaves:</span><span class="value">${data.noOfLeaves ?? 0}</span></div>
+    <div class="info-cell"><span class="label">Paid Days:</span><span class="value">${data.workingDays - (data.noOfLeaves ?? 0)}</span></div>
     <div class="info-cell"><span class="label">Paid Date:</span><span class="value">${pd}</span></div>
   </div>
   <table class="salary-table">
@@ -968,6 +1109,10 @@ function buildPaySlipHtml(data: PaySlipData): string {
       <tr>
         <td></td><td></td>
         <td>Advances</td><td class="amount">${fmt(data.advances)}</td>
+      </tr>
+      <tr>
+        <td></td><td></td>
+        <td>Loss Of Pay (LOP)</td><td class="amount">${fmt(data.lossOfPay)}</td>
       </tr>
       <tr class="total-row">
         <td>GROSS SALARY</td><td class="amount">${fmt(data.grossSalary)}</td>
