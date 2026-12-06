@@ -56,6 +56,7 @@ const PAGE_SECTIONS: PageSection[] = [
       { key: "FINANCE_SPENT", label: "Finance Spent", path: "/activities/finance-spent" },
       { key: "MASTER_PLAN", label: "Master Plan", path: "/activities/master-plan" },
       { key: "WORK_EXECUTION", label: "Work Execution Updates", path: "/activities/work-execution" },
+      { key: "PROJECT_UPDATES", label: "Project Updates to Customers", path: "/activities/project-updates" },
       { key: "SITE_ATTENDANCE", label: "Site Attendance", path: "/activities/site-attendance" },
       { key: "PROJECT_DOCUMENTS", label: "Project Documents", path: "/activities/documents" },
       { key: "PARTNER_INVESTMENT", label: "Partner Investment", path: "/activities/partner-investment" },

@@ -75,6 +75,9 @@ app:
     # Trip memories photos (a Docker volume in production)
     storage-dir: ${TRIP_PHOTOS_DIR:./data/trip-photos}
     min-free-disk-mb: ${TRIP_PHOTOS_MIN_FREE_DISK_MB:1500}
+  project-updates:
+    # Site photos for the monthly customer progress updates (a Docker volume in production)
+    storage-dir: ${PROJECT_UPDATES_DIR:./data/project-updates}
   finance-approvals:
     # Bills and proofs attached to finance payment requests (a Docker volume in production)
     storage-dir: ${FINANCE_FILES_DIR:./data/finance-files}

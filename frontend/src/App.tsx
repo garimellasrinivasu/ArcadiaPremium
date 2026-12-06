@@ -71,6 +71,7 @@ import DailyExecutionUpdatePage from "./pages/DailyExecutionUpdatePage";
 import TallyPage from "./pages/TallyPage";
 import GroundLevelWorkPage from "./pages/GroundLevelWorkPage";
 import PaySlipPage from "./pages/PaySlipPage";
+import ProjectUpdatesPage from "./pages/ProjectUpdatesPage";
 import AccountsPage from "./pages/AccountsPage";
 import InvoiceBookPage from "./pages/InvoiceBookPage";
 import WorkExecutionUpdatesPage from "./pages/WorkExecutionUpdatesPage";
@@ -142,6 +143,7 @@ export default function App() {
         <Route path="activities/land-converter" element={<LandConverterPage />} />
         <Route path="activities/ground-level-work" element={<GroundLevelWorkPage />} />
         <Route path="activities/pay-slips" element={<PaySlipPage />} />
+        <Route path="activities/project-updates" element={<ProjectUpdatesPage />} />
         <Route path="activities/todo-tasks" element={<TodoTaskPage />} />
         <Route path="activities/finance-approvals" element={<FinanceApprovalsPage />} />
         <Route path="activities/vietnam-trip" element={<VietnamTripExpensesPage />} />

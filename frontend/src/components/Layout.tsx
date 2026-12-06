@@ -44,6 +44,7 @@ const menuSections: MenuSection[] = [
       { label: "Expenses Summary", path: "/activities/expenses", pageKey: "EXPENSES_SUMMARY" },
       { label: "Master Plan", path: "/activities/master-plan", pageKey: "MASTER_PLAN" },
       { label: "Work Execution Updates", path: "/activities/work-execution", pageKey: "WORK_EXECUTION" },
+      { label: "Project Updates to Customers", path: "/activities/project-updates", pageKey: "PROJECT_UPDATES" },
       { label: "Site Attendance", path: "/activities/site-attendance", pageKey: "SITE_ATTENDANCE" },
       { label: "Project Documents", path: "/activities/documents", pageKey: "PROJECT_DOCUMENTS" },
       { label: "Sales Preparation Data", path: "/activities/sales-preparation", pageKey: "SALES_PREP" },

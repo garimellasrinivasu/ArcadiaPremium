@@ -32,6 +32,8 @@ services:
       - CHECKLIST_STORAGE_DIR=/app/data/checklist-files
       # Trip memories photos, on their own named volume
       - TRIP_PHOTOS_DIR=/app/data/trip-photos
+      # Site photos for the monthly customer progress updates
+      - PROJECT_UPDATES_DIR=/app/data/project-updates
       - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/arcadia
       - SPRING_DATASOURCE_USERNAME=dev_user
       - SPRING_DATASOURCE_PASSWORD=dev_password
@@ -56,6 +58,7 @@ services:
       - checklist_files:/app/data/checklist-files
       - trip_photos:/app/data/trip-photos
       - finance_files:/app/data/finance-files
+      - project_updates:/app/data/project-updates
     ports:
       - "3001:8080"
     networks:
@@ -93,3 +96,4 @@ volumes:
   checklist_files:
   trip_photos:
   finance_files:
+  project_updates:
