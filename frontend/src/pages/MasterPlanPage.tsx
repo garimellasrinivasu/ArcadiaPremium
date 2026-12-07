@@ -1,3 +1,4 @@
+import { downloadHtmlTableAsXlsx } from "../utils/xlsxExport";
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { villaBlockingService, BELONGS_TO_OPTIONS } from "../services/villaBlockingService";
@@ -20,250 +21,259 @@ const ARCADIA_PRANEETH_SHARE = new Set([
   131,132,133,143,144,145,146,147,148,154,155,156,157,167,168,169,170,172,
   173,174,184,185,187,194,195,196,197,198,199,200,211,212,213,214,215,216,
   217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,
-  235,236,237
+  235,236,237,
+  238,239,240,241,242,243,244
 ]);
 
 // Red villas removed — all villas are now blockable via the blocking feature
-// Villa 17's red fill was replaced with yellow directly in the PNG image
+// masterplan_colored.png: the 04-12-2026 architect plan with plots recoloured by share (yellow Praneeth, pink Landlord)
 
 export const ARCADIA_PLOTS: PlotDef[] = [
-  { villa: 1, left: 21.81, top: 27.19, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 2, left: 21.81, top: 29.5, width: 4.44, height: 2.25, sqYards: 200, facing: "West" },
-  { villa: 3, left: 21.81, top: 31.83, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 4, left: 21.81, top: 34.17, width: 4.44, height: 3.99, sqYards: 350, facing: "West" },
-  { villa: 5, left: 26.37, top: 68.05, width: 4.44, height: 1.85, sqYards: 167, facing: "East" },
-  { villa: 6, left: 26.37, top: 66.12, width: 4.44, height: 1.85, sqYards: 167, facing: "East" },
-  { villa: 7, left: 26.37, top: 64.18, width: 4.44, height: 1.85, sqYards: 167, facing: "East" },
-  { villa: 8, left: 26.37, top: 61.53, width: 4.44, height: 2.56, sqYards: 227, facing: "East" },
-  { villa: 9, left: 26.37, top: 56.63, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 10, left: 26.37, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 11, left: 26.37, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 12, left: 26.37, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 13, left: 26.37, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 14, left: 26.37, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 15, left: 26.37, top: 43.8, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 16, left: 26.37, top: 40.87, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 17, left: 26.37, top: 34.17, width: 4.44, height: 3.99, sqYards: 350, facing: "East" },
-  { villa: 18, left: 26.37, top: 30.69, width: 4.44, height: 3.19, sqYards: 302, facing: "East" },
-  { villa: 19, left: 26.37, top: 28.3, width: 4.44, height: 2.25, sqYards: 200, facing: "East" },
-  { villa: 20, left: 26.37, top: 25.94, width: 4.44, height: 2.25, sqYards: 200, facing: "East" },
-  { villa: 21, left: 34.6, top: 24.08, width: 4.44, height: 1.85, sqYards: 167, facing: "West" },
-  { villa: 22, left: 34.6, top: 26.02, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 23, left: 34.6, top: 28.36, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 24, left: 34.6, top: 30.69, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 25, left: 34.6, top: 33.0, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 26, left: 34.6, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "West" },
-  { villa: 27, left: 34.6, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 28, left: 34.6, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 29, left: 34.6, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 30, left: 34.6, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 31, left: 34.6, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 32, left: 34.6, top: 56.63, width: 4.44, height: 1.99, sqYards: 198, facing: "West" },
-  { villa: 33, left: 34.6, top: 61.5, width: 4.44, height: 2.56, sqYards: 225, facing: "West" },
-  { villa: 34, left: 34.6, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 35, left: 34.6, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 36, left: 34.6, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 37, left: 34.6, top: 70.48, width: 4.44, height: 1.85, sqYards: 167, facing: "West" },
-  { villa: 38, left: 34.6, top: 72.44, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 39, left: 34.6, top: 74.38, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 40, left: 34.6, top: 76.31, width: 4.44, height: 1.99, sqYards: 199, facing: "West" },
-  { villa: 41, left: 39.19, top: 76.31, width: 4.44, height: 1.99, sqYards: 302, facing: "East" },
-  { villa: 42, left: 39.19, top: 74.38, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 43, left: 39.19, top: 72.44, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 44, left: 39.19, top: 70.48, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 45, left: 39.19, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 46, left: 39.19, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 47, left: 39.19, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 48, left: 39.19, top: 61.53, width: 4.44, height: 2.56, sqYards: 225, facing: "East" },
-  { villa: 49, left: 39.19, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "East" },
-  { villa: 50, left: 39.19, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 51, left: 39.19, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 52, left: 39.19, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 53, left: 39.19, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 54, left: 39.19, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 55, left: 39.19, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 56, left: 39.19, top: 33.0, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 57, left: 39.19, top: 30.69, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 58, left: 39.19, top: 28.36, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 59, left: 39.19, top: 26.02, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 60, left: 39.19, top: 23.11, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 61, left: 46.49, top: 21.38, width: 4.44, height: 2.22, sqYards: 180, facing: "West" },
-  { villa: 62, left: 46.49, top: 23.71, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 63, left: 46.49, top: 26.02, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 64, left: 46.49, top: 28.36, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 65, left: 46.49, top: 30.69, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 66, left: 46.49, top: 33.0, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 67, left: 46.49, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "West" },
-  { villa: 68, left: 46.49, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 69, left: 46.49, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 70, left: 46.49, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 71, left: 46.49, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 72, left: 46.49, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 73, left: 46.49, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "West" },
-  { villa: 74, left: 46.49, top: 61.73, width: 4.44, height: 2.56, sqYards: 225, facing: "West" },
-  { villa: 75, left: 46.49, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 76, left: 46.49, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 77, left: 46.49, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 78, left: 46.49, top: 70.48, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 79, left: 46.49, top: 72.58, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 80, left: 46.49, top: 74.69, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 81, left: 46.49, top: 76.8, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 82, left: 46.49, top: 78.74, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 83, left: 46.49, top: 80.68, width: 4.48, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 84, left: 51.09, top: 80.68, width: 4.4, height: 1.99, sqYards: 302, facing: "East" },
-  { villa: 85, left: 51.09, top: 78.74, width: 4.4, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 86, left: 51.09, top: 76.8, width: 4.4, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 87, left: 51.09, top: 74.69, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 88, left: 51.09, top: 72.58, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 89, left: 51.09, top: 70.48, width: 4.4, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 90, left: 51.09, top: 68.4, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 91, left: 51.09, top: 66.29, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 92, left: 51.09, top: 64.18, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 93, left: 51.09, top: 61.53, width: 4.4, height: 2.56, sqYards: 225, facing: "East" },
-  { villa: 94, left: 51.09, top: 56.63, width: 4.4, height: 2.22, sqYards: 198, facing: "East" },
-  { villa: 95, left: 51.09, top: 54.52, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 96, left: 51.09, top: 52.41, width: 4.4, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 97, left: 51.09, top: 50.33, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 98, left: 51.09, top: 48.22, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 99, left: 51.09, top: 46.11, width: 4.4, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 100, left: 51.09, top: 35.34, width: 4.4, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 101, left: 51.09, top: 33.0, width: 4.4, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 102, left: 51.09, top: 30.69, width: 4.4, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 103, left: 51.09, top: 28.36, width: 4.4, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 104, left: 51.09, top: 26.02, width: 4.4, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 105, left: 51.09, top: 23.71, width: 4.4, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 106, left: 51.09, top: 20.78, width: 4.4, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 107, left: 58.39, top: 19.04, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 108, left: 58.39, top: 21.37, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 109, left: 58.39, top: 23.71, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 110, left: 58.39, top: 26.02, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 111, left: 58.39, top: 28.36, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 112, left: 58.39, top: 30.69, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 113, left: 58.39, top: 33.0, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 114, left: 58.39, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "West" },
-  { villa: 115, left: 58.39, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 116, left: 58.39, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 117, left: 58.39, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 118, left: 58.39, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 119, left: 58.39, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 120, left: 58.39, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "West" },
-  { villa: 121, left: 58.39, top: 61.73, width: 4.44, height: 2.56, sqYards: 225, facing: "West" },
-  { villa: 122, left: 58.39, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 123, left: 58.39, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 124, left: 58.39, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 125, left: 58.39, top: 70.48, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 126, left: 58.39, top: 72.58, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 127, left: 58.39, top: 74.69, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 128, left: 58.39, top: 76.8, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 129, left: 58.39, top: 78.74, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 130, left: 58.39, top: 80.68, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 131, left: 58.39, top: 82.79, width: 4.44, height: 2.79, sqYards: 250, facing: "West" },
-  { villa: 132, left: 62.94, top: 82.62, width: 4.44, height: 2.99, sqYards: 250, facing: "East" },
-  { villa: 133, left: 62.94, top: 80.68, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 134, left: 62.94, top: 78.74, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 135, left: 62.94, top: 76.8, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 136, left: 62.94, top: 74.69, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 137, left: 62.94, top: 72.58, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 138, left: 62.94, top: 70.48, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 139, left: 62.94, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 140, left: 62.94, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 141, left: 62.94, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 142, left: 62.94, top: 61.53, width: 4.44, height: 2.56, sqYards: 225, facing: "East" },
-  { villa: 143, left: 62.94, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "East" },
-  { villa: 144, left: 62.94, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 145, left: 62.94, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 146, left: 62.94, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 147, left: 62.94, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 148, left: 62.94, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 149, left: 62.94, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 150, left: 62.94, top: 33.0, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 151, left: 62.94, top: 30.69, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 152, left: 62.94, top: 28.36, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 153, left: 62.94, top: 26.02, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 154, left: 62.94, top: 23.4, width: 4.44, height: 2.54, sqYards: 225, facing: "East" },
-  { villa: 155, left: 62.94, top: 20.78, width: 4.44, height: 2.54, sqYards: 225, facing: "East" },
-  { villa: 156, left: 62.94, top: 18.13, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 157, left: 70.28, top: 16.41, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 158, left: 70.28, top: 18.52, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 159, left: 70.28, top: 20.63, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 160, left: 70.28, top: 22.71, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 161, left: 70.28, top: 24.82, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 162, left: 70.28, top: 26.93, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 163, left: 70.28, top: 29.04, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 164, left: 70.28, top: 31.12, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 165, left: 70.28, top: 33.23, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 166, left: 70.28, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "West" },
-  { villa: 167, left: 70.28, top: 40.87, width: 4.44, height: 2.82, sqYards: 250, facing: "West" },
-  { villa: 168, left: 70.28, top: 43.8, width: 4.44, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 169, left: 70.28, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 170, left: 70.28, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 171, left: 70.28, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 172, left: 70.28, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 173, left: 70.28, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 174, left: 70.28, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "West" },
-  { villa: 175, left: 70.28, top: 61.73, width: 4.44, height: 2.56, sqYards: 225, facing: "West" },
-  { villa: 176, left: 70.28, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 177, left: 70.28, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 178, left: 70.28, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 179, left: 70.28, top: 70.48, width: 4.44, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 180, left: 70.28, top: 72.58, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 181, left: 70.28, top: 74.69, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 182, left: 70.28, top: 76.8, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 183, left: 70.28, top: 78.74, width: 4.44, height: 1.82, sqYards: 167, facing: "West" },
-  { villa: 184, left: 70.28, top: 80.68, width: 4.44, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 185, left: 74.84, top: 78.74, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 186, left: 74.84, top: 76.8, width: 4.44, height: 1.82, sqYards: 167, facing: "East" },
-  { villa: 187, left: 74.84, top: 74.69, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 188, left: 74.84, top: 72.58, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 189, left: 74.84, top: 70.48, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 190, left: 74.84, top: 68.4, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 191, left: 74.84, top: 66.29, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 192, left: 74.84, top: 64.18, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 193, left: 74.84, top: 61.53, width: 4.44, height: 2.56, sqYards: 225, facing: "East" },
-  { villa: 194, left: 74.84, top: 56.63, width: 4.44, height: 2.22, sqYards: 198, facing: "East" },
-  { villa: 195, left: 74.84, top: 54.52, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 196, left: 74.84, top: 52.41, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 197, left: 74.84, top: 50.33, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 198, left: 74.84, top: 48.22, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 199, left: 74.84, top: 46.11, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 200, left: 74.84, top: 43.8, width: 4.44, height: 2.22, sqYards: 200, facing: "East" },
-  { villa: 201, left: 74.84, top: 40.87, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 202, left: 74.84, top: 35.34, width: 4.44, height: 2.82, sqYards: 250, facing: "East" },
-  { villa: 203, left: 74.84, top: 33.23, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 204, left: 74.84, top: 31.12, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 205, left: 74.84, top: 29.04, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 206, left: 74.84, top: 26.93, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 207, left: 74.84, top: 25.28, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 208, left: 74.84, top: 22.71, width: 4.44, height: 2.02, sqYards: 180, facing: "East" },
-  { villa: 209, left: 74.84, top: 20.63, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 210, left: 74.84, top: 18.52, width: 4.44, height: 1.99, sqYards: 180, facing: "East" },
-  { villa: 211, left: 74.84, top: 15.62, width: 4.44, height: 2.79, sqYards: 250, facing: "East" },
-  { villa: 212, left: 82.18, top: 15.59, width: 4.48, height: 2.82, sqYards: 249, facing: "West" },
-  { villa: 213, left: 82.18, top: 18.52, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 214, left: 82.18, top: 20.63, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 215, left: 82.18, top: 22.71, width: 4.48, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 216, left: 82.18, top: 24.82, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 217, left: 82.18, top: 26.93, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 218, left: 82.18, top: 29.04, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 219, left: 82.18, top: 31.12, width: 4.48, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 220, left: 82.18, top: 33.23, width: 4.48, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 221, left: 82.18, top: 35.34, width: 4.48, height: 2.82, sqYards: 252, facing: "West" },
-  { villa: 222, left: 82.18, top: 40.87, width: 4.48, height: 1.99, sqYards: 252, facing: "West" },
-  { villa: 223, left: 82.18, top: 43.8, width: 4.48, height: 1.99, sqYards: 200, facing: "West" },
-  { villa: 224, left: 82.18, top: 46.11, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 225, left: 82.18, top: 48.22, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 226, left: 82.18, top: 50.33, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 227, left: 82.18, top: 52.43, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 228, left: 82.18, top: 54.52, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 229, left: 82.18, top: 56.63, width: 4.48, height: 1.99, sqYards: 200, facing: "West" },
-  { villa: 230, left: 82.18, top: 61.53, width: 4.48, height: 1.99, sqYards: 227, facing: "West" },
-  { villa: 231, left: 82.18, top: 64.18, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 232, left: 82.18, top: 66.29, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 233, left: 82.18, top: 68.4, width: 4.48, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 234, left: 82.18, top: 70.48, width: 4.48, height: 2.02, sqYards: 180, facing: "West" },
-  { villa: 235, left: 82.18, top: 72.58, width: 4.48, height: 1.99, sqYards: 180, facing: "West" },
-  { villa: 236, left: 82.18, top: 74.69, width: 4.48, height: 2.22, sqYards: 200, facing: "West" },
-  { villa: 237, left: 82.18, top: 77.03, width: 4.48, height: 2.22, sqYards: 200, facing: "West" },
+  { villa: 1, left: 25.48, top: 28.07, width: 4.23, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 2, left: 25.48, top: 30.21, width: 4.23, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 3, left: 25.48, top: 32.37, width: 4.23, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 4, left: 25.48, top: 34.51, width: 4.23, height: 3.76, sqYards: 350, facing: "West" },
+  { villa: 5, left: 29.72, top: 65.75, width: 4.19, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 6, left: 29.72, top: 63.98, width: 4.19, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 7, left: 29.72, top: 62.18, width: 4.19, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 8, left: 29.72, top: 59.73, width: 4.19, height: 2.45, sqYards: 227, facing: "East" },
+  { villa: 9, left: 29.72, top: 55.20, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 10, left: 29.72, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 11, left: 29.72, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 12, left: 29.72, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 13, left: 29.72, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 14, left: 29.72, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "East" },
+  { villa: 15, left: 29.72, top: 43.37, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 16, left: 29.72, top: 40.70, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 17, left: 29.72, top: 34.51, width: 4.19, height: 3.76, sqYards: 350, facing: "East" },
+  { villa: 18, left: 29.72, top: 31.26, width: 4.19, height: 3.25, sqYards: 302, facing: "East" },
+  { villa: 19, left: 29.72, top: 28.90, width: 4.19, height: 2.37, sqYards: 200, facing: "East" },
+  { villa: 20, left: 29.72, top: 25.99, width: 4.19, height: 3.13, sqYards: 200, facing: "East" },
+  { villa: 21, left: 37.30, top: 24.34, width: 4.19, height: 2.68, sqYards: 167, facing: "West" },
+  { villa: 22, left: 37.30, top: 27.02, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 23, left: 37.30, top: 29.15, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 24, left: 37.30, top: 31.29, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 25, left: 37.30, top: 33.46, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 26, left: 37.30, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 27, left: 37.30, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "West" },
+  { villa: 28, left: 37.30, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 29, left: 37.30, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 30, left: 37.30, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 31, left: 37.30, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 32, left: 37.30, top: 55.20, width: 4.19, height: 2.14, sqYards: 198, facing: "West" },
+  { villa: 33, left: 37.30, top: 59.76, width: 4.19, height: 2.42, sqYards: 225, facing: "West" },
+  { villa: 34, left: 37.30, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 35, left: 37.30, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 36, left: 37.30, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 37, left: 37.30, top: 68.00, width: 4.19, height: 1.77, sqYards: 167, facing: "West" },
+  { villa: 38, left: 37.30, top: 69.76, width: 4.19, height: 1.80, sqYards: 167, facing: "West" },
+  { villa: 39, left: 37.30, top: 71.56, width: 4.19, height: 1.80, sqYards: 167, facing: "West" },
+  { villa: 40, left: 37.30, top: 73.35, width: 4.19, height: 2.82, sqYards: 199, facing: "West" },
+  { villa: 41, left: 41.49, top: 73.35, width: 4.19, height: 3.25, sqYards: 302, facing: "East" },
+  { villa: 42, left: 41.49, top: 71.53, width: 4.19, height: 1.82, sqYards: 167, facing: "East" },
+  { villa: 43, left: 41.49, top: 69.76, width: 4.19, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 44, left: 41.49, top: 68.00, width: 4.19, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 45, left: 41.49, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 46, left: 41.49, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 47, left: 41.49, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 48, left: 41.49, top: 59.76, width: 4.19, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 49, left: 41.49, top: 55.20, width: 4.19, height: 2.14, sqYards: 198, facing: "East" },
+  { villa: 50, left: 41.49, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 51, left: 41.49, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 52, left: 41.49, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 53, left: 41.49, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 54, left: 41.49, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "East" },
+  { villa: 55, left: 41.49, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 56, left: 41.49, top: 33.46, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 57, left: 41.49, top: 31.29, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 58, left: 41.49, top: 29.15, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 59, left: 41.49, top: 26.79, width: 4.19, height: 2.37, sqYards: 200, facing: "East" },
+  { villa: 60, left: 41.49, top: 23.37, width: 4.19, height: 3.65, sqYards: 250, facing: "East" },
+  { villa: 61, left: 48.23, top: 21.94, width: 4.23, height: 2.91, sqYards: 180, facing: "West" },
+  { villa: 62, left: 48.23, top: 24.65, width: 4.23, height: 2.37, sqYards: 200, facing: "West" },
+  { villa: 63, left: 48.23, top: 27.02, width: 4.23, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 64, left: 48.23, top: 29.15, width: 4.23, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 65, left: 48.23, top: 31.29, width: 4.23, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 66, left: 48.23, top: 33.46, width: 4.23, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 67, left: 48.23, top: 35.59, width: 4.23, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 68, left: 48.23, top: 45.54, width: 4.23, height: 1.91, sqYards: 180, facing: "West" },
+  { villa: 69, left: 48.23, top: 47.45, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 70, left: 48.23, top: 49.39, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 71, left: 48.23, top: 51.33, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 72, left: 48.23, top: 53.26, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 73, left: 48.23, top: 55.20, width: 4.23, height: 2.14, sqYards: 198, facing: "West" },
+  { villa: 74, left: 48.23, top: 59.76, width: 4.23, height: 2.42, sqYards: 225, facing: "West" },
+  { villa: 75, left: 48.23, top: 62.18, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 76, left: 48.23, top: 64.12, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 77, left: 48.23, top: 66.06, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 78, left: 48.23, top: 68.00, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 79, left: 48.23, top: 69.93, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 80, left: 48.23, top: 71.87, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 81, left: 48.23, top: 73.81, width: 4.23, height: 1.77, sqYards: 167, facing: "West" },
+  { villa: 82, left: 48.23, top: 75.58, width: 4.23, height: 1.80, sqYards: 167, facing: "West" },
+  { villa: 83, left: 48.23, top: 77.37, width: 4.23, height: 3.13, sqYards: 167, facing: "West" },
+  { villa: 84, left: 52.46, top: 77.37, width: 4.19, height: 3.25, sqYards: 302, facing: "East" },
+  { villa: 85, left: 52.46, top: 75.58, width: 4.19, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 86, left: 52.46, top: 73.81, width: 4.19, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 87, left: 52.46, top: 71.87, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 88, left: 52.46, top: 69.93, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 89, left: 52.46, top: 68.00, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 90, left: 52.46, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 91, left: 52.46, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 92, left: 52.46, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 93, left: 52.46, top: 59.76, width: 4.19, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 94, left: 52.46, top: 55.20, width: 4.19, height: 2.14, sqYards: 198, facing: "East" },
+  { villa: 95, left: 52.46, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 96, left: 52.46, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 97, left: 52.46, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 98, left: 52.46, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 99, left: 52.46, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "East" },
+  { villa: 100, left: 52.46, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 101, left: 52.46, top: 33.46, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 102, left: 52.46, top: 31.29, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 103, left: 52.46, top: 29.15, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 104, left: 52.46, top: 27.02, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 105, left: 52.46, top: 24.85, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 106, left: 52.46, top: 21.06, width: 4.19, height: 3.79, sqYards: 250, facing: "East" },
+  { villa: 107, left: 59.19, top: 20.58, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 108, left: 59.19, top: 22.71, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 109, left: 59.19, top: 24.85, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 110, left: 59.19, top: 27.02, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 111, left: 59.19, top: 29.15, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 112, left: 59.19, top: 31.29, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 113, left: 59.19, top: 33.46, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 114, left: 59.19, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 115, left: 59.19, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "West" },
+  { villa: 116, left: 59.19, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 117, left: 59.19, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 118, left: 59.19, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 119, left: 59.19, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 120, left: 59.19, top: 55.20, width: 4.19, height: 2.14, sqYards: 198, facing: "West" },
+  { villa: 121, left: 59.19, top: 59.76, width: 4.19, height: 2.42, sqYards: 225, facing: "West" },
+  { villa: 122, left: 59.19, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 123, left: 59.19, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 124, left: 59.19, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 125, left: 59.19, top: 68.00, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 126, left: 59.19, top: 69.93, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 127, left: 59.19, top: 71.87, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 128, left: 59.19, top: 73.81, width: 4.19, height: 1.77, sqYards: 167, facing: "West" },
+  { villa: 129, left: 59.19, top: 75.58, width: 4.19, height: 1.80, sqYards: 167, facing: "West" },
+  { villa: 130, left: 59.19, top: 77.37, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 131, left: 59.19, top: 79.31, width: 4.19, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 132, left: 63.39, top: 79.17, width: 4.23, height: 2.79, sqYards: 180, facing: "East" },
+  { villa: 133, left: 63.39, top: 77.37, width: 4.23, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 134, left: 63.39, top: 75.58, width: 4.23, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 135, left: 63.39, top: 73.81, width: 4.23, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 136, left: 63.39, top: 71.87, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 137, left: 63.39, top: 69.93, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 138, left: 63.39, top: 68.00, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 139, left: 63.39, top: 66.06, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 140, left: 63.39, top: 64.12, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 141, left: 63.39, top: 62.18, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 142, left: 63.39, top: 59.76, width: 4.23, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 143, left: 63.39, top: 55.20, width: 4.23, height: 2.14, sqYards: 198, facing: "East" },
+  { villa: 144, left: 63.39, top: 53.26, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 145, left: 63.39, top: 51.33, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 146, left: 63.39, top: 49.39, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 147, left: 63.39, top: 47.45, width: 4.23, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 148, left: 63.39, top: 45.54, width: 4.23, height: 1.91, sqYards: 180, facing: "East" },
+  { villa: 149, left: 63.39, top: 35.59, width: 4.23, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 150, left: 63.39, top: 33.46, width: 4.23, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 151, left: 63.39, top: 31.29, width: 4.23, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 152, left: 63.39, top: 29.15, width: 4.23, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 153, left: 63.39, top: 27.02, width: 4.23, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 154, left: 63.39, top: 24.59, width: 4.23, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 155, left: 63.39, top: 22.17, width: 4.23, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 156, left: 63.39, top: 18.69, width: 4.23, height: 3.48, sqYards: 250, facing: "East" },
+  { villa: 157, left: 70.12, top: 17.21, width: 4.23, height: 2.88, sqYards: 180, facing: "West" },
+  { villa: 158, left: 70.12, top: 20.09, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 159, left: 70.12, top: 22.03, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 160, left: 70.12, top: 23.97, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 161, left: 70.12, top: 25.90, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 162, left: 70.12, top: 27.84, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 163, left: 70.12, top: 29.78, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 164, left: 70.12, top: 31.72, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 165, left: 70.12, top: 33.66, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 166, left: 70.12, top: 35.59, width: 4.23, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 167, left: 70.12, top: 40.70, width: 4.23, height: 2.68, sqYards: 250, facing: "West" },
+  { villa: 168, left: 70.12, top: 43.37, width: 4.23, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 169, left: 70.12, top: 45.54, width: 4.23, height: 1.91, sqYards: 180, facing: "West" },
+  { villa: 170, left: 70.12, top: 47.45, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 171, left: 70.12, top: 49.39, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 172, left: 70.12, top: 51.33, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 173, left: 70.12, top: 53.26, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 174, left: 70.12, top: 55.20, width: 4.23, height: 2.14, sqYards: 198, facing: "West" },
+  { villa: 175, left: 70.12, top: 59.76, width: 4.23, height: 2.42, sqYards: 225, facing: "West" },
+  { villa: 176, left: 70.12, top: 62.18, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 177, left: 70.12, top: 64.12, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 178, left: 70.12, top: 66.06, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 179, left: 70.12, top: 68.00, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 180, left: 70.12, top: 69.93, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 181, left: 70.12, top: 71.87, width: 4.23, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 182, left: 70.12, top: 73.81, width: 4.23, height: 1.77, sqYards: 167, facing: "West" },
+  { villa: 183, left: 70.12, top: 75.58, width: 4.23, height: 1.80, sqYards: 167, facing: "West" },
+  { villa: 184, left: 70.12, top: 77.37, width: 4.23, height: 3.08, sqYards: 180, facing: "West" },
+  { villa: 185, left: 74.35, top: 75.58, width: 4.19, height: 1.80, sqYards: 167, facing: "East" },
+  { villa: 186, left: 74.35, top: 73.81, width: 4.19, height: 1.77, sqYards: 167, facing: "East" },
+  { villa: 187, left: 74.35, top: 71.87, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 188, left: 74.35, top: 69.93, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 189, left: 74.35, top: 68.00, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 190, left: 74.35, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 191, left: 74.35, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 192, left: 74.35, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 193, left: 74.35, top: 59.76, width: 4.19, height: 2.42, sqYards: 225, facing: "East" },
+  { villa: 194, left: 74.35, top: 55.20, width: 4.19, height: 2.14, sqYards: 198, facing: "East" },
+  { villa: 195, left: 74.35, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 196, left: 74.35, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 197, left: 74.35, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 198, left: 74.35, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 199, left: 74.35, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "East" },
+  { villa: 200, left: 74.35, top: 43.37, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 201, left: 74.35, top: 40.70, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 202, left: 74.35, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 203, left: 74.35, top: 33.66, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 204, left: 74.35, top: 31.72, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 205, left: 74.35, top: 29.78, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 206, left: 74.35, top: 27.84, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 207, left: 74.35, top: 25.90, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 208, left: 74.35, top: 23.97, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 209, left: 74.35, top: 22.03, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 210, left: 74.35, top: 20.09, width: 4.19, height: 1.94, sqYards: 180, facing: "East" },
+  { villa: 211, left: 74.35, top: 17.41, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 212, left: 81.09, top: 17.44, width: 4.19, height: 2.65, sqYards: 249, facing: "West" },
+  { villa: 213, left: 81.09, top: 20.09, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 214, left: 81.09, top: 22.03, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 215, left: 81.09, top: 23.97, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 216, left: 81.09, top: 25.90, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 217, left: 81.09, top: 27.84, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 218, left: 81.09, top: 29.78, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 219, left: 81.09, top: 31.72, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 220, left: 81.09, top: 33.66, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 221, left: 81.09, top: 35.59, width: 4.19, height: 2.71, sqYards: 252, facing: "West" },
+  { villa: 222, left: 81.09, top: 40.67, width: 4.19, height: 2.71, sqYards: 252, facing: "West" },
+  { villa: 223, left: 81.09, top: 43.37, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 224, left: 81.09, top: 45.54, width: 4.19, height: 1.91, sqYards: 180, facing: "West" },
+  { villa: 225, left: 81.09, top: 47.45, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 226, left: 81.09, top: 49.39, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 227, left: 81.09, top: 51.33, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 228, left: 81.09, top: 53.26, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 229, left: 81.09, top: 55.20, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 230, left: 81.09, top: 59.73, width: 4.19, height: 2.45, sqYards: 227, facing: "West" },
+  { villa: 231, left: 81.09, top: 62.18, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 232, left: 81.09, top: 64.12, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 233, left: 81.09, top: 66.06, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 234, left: 81.09, top: 68.00, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 235, left: 81.09, top: 69.93, width: 4.19, height: 1.94, sqYards: 180, facing: "West" },
+  { villa: 236, left: 81.09, top: 71.87, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 237, left: 81.09, top: 74.01, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  // Added in the 04-12-2026 master plan (former open area beside villas 1-4)
+  { villa: 238, left: 14.56, top: 30.12, width: 4.19, height: 1.77, sqYards: 167, facing: "West" },
+  { villa: 239, left: 14.56, top: 31.89, width: 4.19, height: 2.17, sqYards: 200, facing: "West" },
+  { villa: 240, left: 14.56, top: 34.06, width: 4.19, height: 2.14, sqYards: 200, facing: "West" },
+  { villa: 241, left: 18.75, top: 35.59, width: 4.19, height: 2.68, sqYards: 250, facing: "East" },
+  { villa: 242, left: 18.75, top: 33.46, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
+  { villa: 243, left: 18.75, top: 31.29, width: 4.19, height: 2.17, sqYards: 200, facing: "East" },
+  { villa: 244, left: 18.75, top: 29.15, width: 4.19, height: 2.14, sqYards: 200, facing: "East" },
 ];
 
 type VillaCategory = "praneeth" | "landlord";
@@ -308,7 +318,7 @@ export const CONSTRUCTION_PHASES: { key: string; label: string; activity1: strin
 ];
 
 export const ARCADIA_CLUSTERS: { name: string; villas: number[] }[] = [
-  { name: "Cluster 1", villas: [1,2,3,4,17,18,19,20,21,22,23,24,25,26,55,56,57,58,59,60,61,62,63,64,65,66,67,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221] },
+  { name: "Cluster 1", villas: [1,2,3,4,17,18,19,20,21,22,23,24,25,26,55,56,57,58,59,60,61,62,63,64,65,66,67,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,238,239,240,241,242,243,244] },
   { name: "Cluster 2", villas: [9,10,11,12,13,14,15,16,27,28,29,30,31,32,49,50,51,52,53,54,68,69,70,71,72,73,94,95,96,97,98,99,115,116,117,118,119,120,143,144,145,146,147,148,167,168,169,170,171,172,173,174,194,195,196,197,198,199,200,201,222,223,224,225,226,227,228,229] },
   { name: "Cluster 3", villas: [5,6,7,8,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93] },
   { name: "Cluster 4", villas: [121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,230,231,232,233,234,235,236,237] },
@@ -778,7 +788,7 @@ export default function MasterPlanPage() {
     return b ? getBlockType(b.customerName) : null;
   };
 
-  /** Export villa data to Excel (.xls) using HTML-table approach */
+  /** Export villa data to Excel (.xlsx) */
   const handleExportExcel = useCallback(
     (mode: "full" | "blocked") => {
       setShowExportMenu(false);
@@ -842,18 +852,11 @@ export default function MasterPlanPage() {
         </table>
         </body></html>`;
 
-      const blob = new Blob([html], { type: "application/vnd.ms-excel" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download =
-        mode === "blocked"
-          ? `${projectSlug}_Blocked_Villas.xls`
-          : `${projectSlug}_Master_Plan_Data.xls`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      void downloadHtmlTableAsXlsx(
+        html,
+        mode === "blocked" ? "Blocked Villas" : "Master Plan Data",
+        mode === "blocked" ? `${projectSlug}_Blocked_Villas.xlsx` : `${projectSlug}_Master_Plan_Data.xlsx`
+      );
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [blockedVillas, activePlots, selectedProject, activeShare]
@@ -870,7 +873,13 @@ export default function MasterPlanPage() {
         ? formatDateTime(new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`))
         : "";
     const plotByVilla = new Map(activePlots.map((p) => [p.villa, p]));
-    const blocked = Array.from(blockedVillas.values()).sort((a, b) => a.villaNumber - b.villaNumber);
+    // Blocking records plus mortgaged villas that have no record of their own
+    const blocked: VillaBlockingDto[] = [
+      ...Array.from(blockedVillas.values()),
+      ...activePlots
+        .filter((p) => !blockedVillas.has(p.villa) && statusOf(p.villa) !== null)
+        .map((p) => ({ villaNumber: p.villa, customerName: "", customerPhone: "" })),
+    ].sort((a, b) => a.villaNumber - b.villaNumber);
     const pLabel = plotLabel(selectedProject);
     const td = "border:1px solid #999;padding:4px;vertical-align:top";
     const th = "border:1px solid #999;padding:6px;background:#1e3a5f;color:#fff;font-weight:bold";
@@ -919,7 +928,7 @@ export default function MasterPlanPage() {
         <tr><td colspan="16" style="font-size:16px;font-weight:bold">${esc(title)}</td></tr>
         <tr><td colspan="16" style="color:#555">Exported on ${now} (IST)</td></tr>
         <tr><td colspan="16"></td></tr>
-        <tr><td colspan="3" style="${td};font-weight:bold">Total blocked</td><td style="${td};font-weight:bold;text-align:right">${blocked.length}</td></tr>
+        <tr><td colspan="3" style="${td};font-weight:bold">Total blocked / mortgaged</td><td style="${td};font-weight:bold;text-align:right">${blocked.length}</td></tr>
         <tr><td colspan="3" style="${td}">${BLOCK_COLORS.hmda.label} (HMDA General Mortgage)</td><td style="${td};text-align:right">${typeCounts.hmda}</td></tr>
         <tr><td colspan="3" style="${td}">${BLOCK_COLORS.installment.label} (HMDA Installment Mortgage)</td><td style="${td};text-align:right">${typeCounts.installment}</td></tr>
         <tr><td colspan="3" style="${td}">Blocked for customers</td><td style="${td};text-align:right">${typeCounts.other}</td></tr>
@@ -937,15 +946,11 @@ export default function MasterPlanPage() {
         ${rows.join("") || `<tr><td colspan="16" style="${td}">No ${pLabel.toLowerCase()}s are blocked.</td></tr>`}
       </table></body></html>`;
 
-    const blob = new Blob([html], { type: "application/vnd.ms-excel" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${selectedProject.replace(/\s+/g, "_")}_Blocked_${pLabel}s_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xls`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void downloadHtmlTableAsXlsx(
+      html,
+      `Blocked ${pLabel}s`,
+      `${selectedProject.replace(/\s+/g, "_")}_Blocked_${pLabel}s_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xlsx`
+    );
   }, [blockedVillas, activePlots, selectedProject, activeShare]);
 
   /** Available (Praneeth share, not blocked or mortgaged) villas: size & facing summary plus the full list. */
@@ -977,7 +982,7 @@ export default function MasterPlanPage() {
         <td style="${td}">${esc(g.facing)}</td>
         <td style="${td};text-align:right">${g.villas.length}</td>
         <td style="${td};text-align:right">${g.area}</td>
-        <td colspan="3" style="${td}">${g.villas.join(", ")}</td>
+        <td style="${td};mso-number-format:'\\@'">${g.villas.join(", ")}</td>
       </tr>`).join("");
     const detailRows = available.map((p, i) => `<tr>
         <td style="${td};text-align:center">${i + 1}</td>
@@ -1003,10 +1008,10 @@ export default function MasterPlanPage() {
         <tr><td colspan="7" style="font-weight:bold;font-size:13px">Available ${pLabel}s by Size &amp; Facing</td></tr>
         <tr>
           <th style="${th}">${pLabel} Size (Sq.Yd)</th><th style="${th}">Facing</th><th style="${th}">Count</th>
-          <th style="${th}">Total Sq.Yds</th><th colspan="3" style="${th}">${pLabel} Numbers</th>
+          <th style="${th}">Total Sq.Yds</th><th style="${th}">${pLabel} Numbers</th>
         </tr>
         ${summaryRows || `<tr><td colspan="7" style="${td}">No ${pLabel.toLowerCase()}s available.</td></tr>`}
-        <tr><td style="${td};font-weight:bold" colspan="2">Total</td><td style="${td};font-weight:bold;text-align:right">${available.length}</td><td style="${td};font-weight:bold;text-align:right">${totalArea}</td><td colspan="3" style="${td}"></td></tr>
+        <tr><td style="${td};font-weight:bold" colspan="2">Total</td><td style="${td};font-weight:bold;text-align:right">${available.length}</td><td style="${td};font-weight:bold;text-align:right">${totalArea}</td><td style="${td}"></td></tr>
         <tr><td colspan="7"></td></tr>
         <tr><td colspan="7" style="font-weight:bold;font-size:13px">${pLabel} List</td></tr>
         <tr>
@@ -1016,15 +1021,11 @@ export default function MasterPlanPage() {
         ${detailRows}
       </table></body></html>`;
 
-    const blob = new Blob([html], { type: "application/vnd.ms-excel" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${selectedProject.replace(/\s+/g, "_")}_Available_${pLabel}s_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xls`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    void downloadHtmlTableAsXlsx(
+      html,
+      `Available ${pLabel}s`,
+      `${selectedProject.replace(/\s+/g, "_")}_Available_${pLabel}s_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xlsx`
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [blockedVillas, activePlots, selectedProject, activeShare]);
 

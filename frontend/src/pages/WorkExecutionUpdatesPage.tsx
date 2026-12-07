@@ -907,7 +907,7 @@ function ConstructionSummaryView({
         })}
       </div>
 
-      {/* Villa-wise Status Table (1-237) */}
+      {/* Villa-wise Status Table (1-244) */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         <div className="p-4 border-b border-gray-100 flex items-center justify-between">
           <span className="font-semibold text-gray-700">Villa-wise Status (1 &ndash; {plots.length})</span>

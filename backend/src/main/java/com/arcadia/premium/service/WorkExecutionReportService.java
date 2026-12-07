@@ -24,7 +24,7 @@ public class WorkExecutionReportService {
 
     private static final Logger log = LoggerFactory.getLogger(WorkExecutionReportService.class);
 
-    private static final int TOTAL_VILLAS = 237;
+    private static final int TOTAL_VILLAS = 244;
 
     private static final String[] PHASES = {
             "EXCAVATION", "PCC", "FOOTINGS", "NECK_COLUMNS", "BACK_FILLING_COMPACTION",
@@ -232,7 +232,8 @@ public class WorkExecutionReportService {
             1,2,3,4,17,18,19,20,21,22,23,24,25,26,55,56,57,58,59,60,61,62,63,64,65,66,67,
             100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,
             149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,
-            202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221
+            202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,
+            238,239,240,241,242,243,244
     };
     private static final int[] CLUSTER_2 = {
             9,10,11,12,13,14,15,16,27,28,29,30,31,32,49,50,51,52,53,54,
@@ -260,7 +261,7 @@ public class WorkExecutionReportService {
     }
 
     /**
-     * Generate Villa-wise Status Excel (1-237) matching the Summary page view.
+     * Generate Villa-wise Status Excel (1-244) matching the Summary page view.
      * Columns: Villa | Cluster | Excavation | PCC | ... | Second Floor Slab | Status
      */
     public byte[] generateVillaWiseExcel(String projectName) {
@@ -410,7 +411,7 @@ public class WorkExecutionReportService {
             // --- Title row ---
             Row titleRow = sheet.createRow(0);
             Cell titleCell = titleRow.createCell(0);
-            titleCell.setCellValue("Villa-wise Status (1 – 237) — " + projectName);
+            titleCell.setCellValue("Villa-wise Status (1 – 244) — " + projectName);
             titleCell.setCellStyle(titleStyle);
             sheet.addMergedRegion(new CellRangeAddress(0, 0, 0, 6));
 
@@ -438,8 +439,8 @@ public class WorkExecutionReportService {
                 cell.setCellStyle(headerStyle);
             }
 
-            // --- Data rows (Villa 1 to 237) ---
-            for (int villa = 1; villa <= 237; villa++) {
+            // --- Data rows (Villa 1 to TOTAL_VILLAS) ---
+            for (int villa = 1; villa <= TOTAL_VILLAS; villa++) {
                 Row row = sheet.createRow(3 + villa);
                 Map<String, Boolean> phaseStatus = villaPhaseMap.getOrDefault(villa, Collections.emptyMap());
 
@@ -501,7 +502,7 @@ public class WorkExecutionReportService {
 
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             workbook.write(bos);
-            log.info("Villa-wise status Excel generated: {} villas, {} bytes", 237, bos.size());
+            log.info("Villa-wise status Excel generated: {} villas, {} bytes", TOTAL_VILLAS, bos.size());
             return bos.toByteArray();
         } catch (Exception e) {
             log.error("Failed to generate villa-wise Excel: {}", e.getMessage(), e);

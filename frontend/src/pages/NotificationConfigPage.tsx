@@ -479,7 +479,7 @@ export default function NotificationConfigPage() {
             </p>
             <ul className="text-sm text-gray-600 mb-4 ml-4 list-disc space-y-1">
               <li>Summary Image (dashboard overview)</li>
-              <li>Villa-wise Status Excel (1-237)</li>
+              <li>Villa-wise Status Excel (1-244)</li>
             </ul>
 
             <div className="flex flex-wrap gap-3 mb-4">

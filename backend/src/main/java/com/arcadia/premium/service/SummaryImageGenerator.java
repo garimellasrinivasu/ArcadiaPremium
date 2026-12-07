@@ -72,7 +72,7 @@ public class SummaryImageGenerator {
         PHASE_LABELS.put("SECOND_FLOOR_SLAB", "Second Floor Slab");
     }
 
-    private static final int TOTAL_VILLAS = 237;
+    private static final int TOTAL_VILLAS = 244;
     private static final int TOTAL_PHASES = PHASES.length;
     private static final int TOTAL_ACTIVITIES = TOTAL_VILLAS * TOTAL_PHASES;
 
@@ -81,7 +81,8 @@ public class SummaryImageGenerator {
             1,2,3,4,17,18,19,20,21,22,23,24,25,26,55,56,57,58,59,60,61,62,63,64,65,66,67,
             100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,
             149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,
-            202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221
+            202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,
+            238,239,240,241,242,243,244
     };
 
     private static final int[] CLUSTER_2_VILLAS = {
@@ -396,7 +397,7 @@ public class SummaryImageGenerator {
 
     private void drawPhaseCard(Graphics2D g, int x, int y, int w, int h, Map<String, Object> phase) {
         String label = (String) phase.get("phaseLabel");
-        int total = TOTAL_VILLAS; // each phase applies to all 237 villas
+        int total = TOTAL_VILLAS; // each phase applies to all 244 villas
         int completed = ((Number) phase.get("completed")).intValue();
         double pct = total > 0 ? (completed * 100.0 / total) : 0;
 
@@ -411,7 +412,7 @@ public class SummaryImageGenerator {
         g.setColor(COLOR_TEXT_PRIMARY);
         g.drawString(label, cx, cy + 10);
 
-        // "Phase: X/237"
+        // "Phase: X/244"
         cy += 20;
         Font smallFont = new Font("SansSerif", Font.PLAIN, 11);
         g.setFont(smallFont);
