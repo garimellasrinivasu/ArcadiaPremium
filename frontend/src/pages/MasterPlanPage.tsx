@@ -324,6 +324,12 @@ function getBlockType(customerName: string | undefined): BlockType {
   return "other";
 }
 
+/** Arcadia villas under HMDA mortgage. These show in the mortgage colour whether or not they have a blocking record. */
+const ARCADIA_MORTGAGE: Record<number, BlockType> = {
+  ...Object.fromEntries([5, 27, 28, 29, 36, 37, 38, 39, 83, 84, 131, 132].map((v) => [v, "hmda" as BlockType])),
+  ...Object.fromEntries([32, 33, 48, 55, 74, 93, 94, 100, 142, 149, 167, 193].map((v) => [v, "installment" as BlockType])),
+};
+
 const BLOCK_COLORS: Record<BlockType, { fill: string; stroke: string; solid: string; label: string }> = {
   hmda:        { fill: "rgba(37, 99, 235, 0.7)",  stroke: "#1d4ed8", solid: "#2563eb", label: "HMDA-GM" },
   installment: { fill: "rgba(147, 51, 234, 0.7)", stroke: "#7c3aed", solid: "#9333ea", label: "HMDA-IM" },
@@ -689,7 +695,8 @@ export default function MasterPlanPage() {
 
       // Draw blocked villa overlays
       activePlots.forEach((plot) => {
-        const isBlocked = blockedVillas.has(plot.villa);
+        const type = statusOf(plot.villa);
+        const isBlocked = type !== null;
         const x = (plot.left / 100) * canvas.width;
         const y = (plot.top / 100) * canvas.height;
         const w = (plot.width / 100) * canvas.width;
@@ -721,7 +728,7 @@ export default function MasterPlanPage() {
 
         // Color based on customer name
         const info = blockedVillas.get(plot.villa);
-        const colors = BLOCK_COLORS[getBlockType(info?.customerName)];
+        const colors = BLOCK_COLORS[type];
 
         ctx.fillStyle = colors.fill;
         ctx.fillRect(x, y, w, h);
@@ -729,7 +736,7 @@ export default function MasterPlanPage() {
         ctx.strokeStyle = colors.stroke;
         ctx.lineWidth = Math.max(2, canvas.width * 0.001);
         ctx.strokeRect(x, y, w, h);
-        const ownerName = info?.customerName || "";
+        const ownerName = info?.customerName || (type !== "other" ? colors.label : "");
         if (ownerName) {
           let fontSize = Math.max(6, Math.round(Math.min(h * 0.28, w * 0.11)));
           ctx.font = `bold ${fontSize}px Arial`;
@@ -763,23 +770,32 @@ export default function MasterPlanPage() {
     img.src = activeImage;
   }, [blockedVillas, activePlots, activeImage, selectedProject]);
 
+  /** Mortgage first (Arcadia), then blocking by name; null when the villa is free. */
+  const statusOf = (villa: number): BlockType | null => {
+    const m = isArcadia(selectedProject) ? ARCADIA_MORTGAGE[villa] : undefined;
+    if (m) return m;
+    const b = blockedVillas.get(villa);
+    return b ? getBlockType(b.customerName) : null;
+  };
+
   /** Export villa data to Excel (.xls) using HTML-table approach */
   const handleExportExcel = useCallback(
     (mode: "full" | "blocked") => {
       setShowExportMenu(false);
       const plots =
         mode === "blocked"
-          ? activePlots.filter((p) => blockedVillas.has(p.villa))
+          ? activePlots.filter((p) => statusOf(p.villa) !== null)
           : [...activePlots];
 
       plots.sort((a, b) => a.villa - b.villa);
 
       const rows = plots.map((p) => {
         const cat = getVillaCategory(p.villa);
-        const isBlocked = blockedVillas.has(p.villa);
-        const info = isBlocked ? blockedVillas.get(p.villa) : undefined;
+        const type = statusOf(p.villa);
+        const isBlocked = type !== null;
+        const info = blockedVillas.get(p.villa);
         const allocBg = cat === "praneeth" ? "#FFF299" : "#f9c4cb";
-        const blockColors = isBlocked ? BLOCK_COLORS[getBlockType(info?.customerName)] : undefined;
+        const blockColors = type ? BLOCK_COLORS[type] : undefined;
         const rowBg = isBlocked ? "#fecaca" : allocBg;
         return `<tr style="background:${rowBg}">
           <td style="border:1px solid #999;padding:4px;text-align:center">${p.villa}</td>
@@ -864,7 +880,7 @@ export default function MasterPlanPage() {
     let totalBooking = 0;
     const rows = blocked.map((b, i) => {
       const plot = plotByVilla.get(b.villaNumber);
-      const type = getBlockType(b.customerName);
+      const type = statusOf(b.villaNumber) ?? getBlockType(b.customerName);
       typeCounts[type]++;
       const owner = b.belongsTo || "Not set";
       belongsCounts.set(owner, (belongsCounts.get(owner) || 0) + 1);
@@ -932,6 +948,86 @@ export default function MasterPlanPage() {
     URL.revokeObjectURL(url);
   }, [blockedVillas, activePlots, selectedProject, activeShare]);
 
+  /** Available (Praneeth share, not blocked or mortgaged) villas: size & facing summary plus the full list. */
+  const handleExportAvailable = useCallback(() => {
+    setShowExportMenu(false);
+    const esc = (v: unknown) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const pLabel = plotLabel(selectedProject);
+    const available = activePlots
+      .filter((p) => getVillaCategory(p.villa) === "praneeth" && statusOf(p.villa) === null)
+      .sort((a, b) => a.villa - b.villa);
+    const groups = new Map<string, { size: number; facing: string; villas: number[]; area: number }>();
+    available.forEach((p) => {
+      const key = `${p.sqYards}|${p.facing}`;
+      const g = groups.get(key) || { size: p.sqYards, facing: p.facing, villas: [], area: 0 };
+      g.villas.push(p.villa);
+      g.area += p.sqYards;
+      groups.set(key, g);
+    });
+    const summary = Array.from(groups.values()).sort((a, b) => a.size - b.size || a.facing.localeCompare(b.facing));
+    const totalArea = available.reduce((t, p) => t + p.sqYards, 0);
+    const td = "border:1px solid #999;padding:4px;vertical-align:top";
+    const th = "border:1px solid #999;padding:6px;background:#1e3a5f;color:#fff;font-weight:bold";
+    const yellow = "background:#FFF299";
+    const now = formatDateTime(new Date());
+    const title = `${selectedProject} - Available ${pLabel}s`;
+
+    const summaryRows = summary.map((g) => `<tr>
+        <td style="${td};text-align:right">${g.size}</td>
+        <td style="${td}">${esc(g.facing)}</td>
+        <td style="${td};text-align:right">${g.villas.length}</td>
+        <td style="${td};text-align:right">${g.area}</td>
+        <td colspan="3" style="${td}">${g.villas.join(", ")}</td>
+      </tr>`).join("");
+    const detailRows = available.map((p, i) => `<tr>
+        <td style="${td};text-align:center">${i + 1}</td>
+        <td style="${td};text-align:center;font-weight:bold;${yellow}">${p.villa}</td>
+        <td style="${td}">${esc(p.facing)}</td>
+        <td style="${td};text-align:right">${p.sqYards}</td>
+        <td style="${td}">${esc(p.dimensions)}</td>
+      </tr>`).join("");
+
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8">
+      <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Available ${pLabel}s</x:Name>
+      <x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+      </head><body style="font-family:Arial;font-size:12px">
+      <table cellpadding="4" cellspacing="0" style="border-collapse:collapse;font-family:Arial;font-size:12px">
+        <tr><td colspan="7" style="font-size:16px;font-weight:bold">${esc(title)}</td></tr>
+        <tr><td colspan="7" style="color:#555">Praneeth share, open for sale. Exported on ${now} (IST)</td></tr>
+        <tr><td colspan="7"></td></tr>
+        <tr><td colspan="2" style="${td};font-weight:bold">Total available</td><td style="${td};font-weight:bold;text-align:right">${available.length}</td></tr>
+        <tr><td colspan="2" style="${td};font-weight:bold">Total area (Sq.Yds)</td><td style="${td};font-weight:bold;text-align:right">${totalArea}</td></tr>
+        <tr><td colspan="7"></td></tr>
+        <tr><td colspan="7" style="font-weight:bold;font-size:13px">Available ${pLabel}s by Size &amp; Facing</td></tr>
+        <tr>
+          <th style="${th}">${pLabel} Size (Sq.Yd)</th><th style="${th}">Facing</th><th style="${th}">Count</th>
+          <th style="${th}">Total Sq.Yds</th><th colspan="3" style="${th}">${pLabel} Numbers</th>
+        </tr>
+        ${summaryRows || `<tr><td colspan="7" style="${td}">No ${pLabel.toLowerCase()}s available.</td></tr>`}
+        <tr><td style="${td};font-weight:bold" colspan="2">Total</td><td style="${td};font-weight:bold;text-align:right">${available.length}</td><td style="${td};font-weight:bold;text-align:right">${totalArea}</td><td colspan="3" style="${td}"></td></tr>
+        <tr><td colspan="7"></td></tr>
+        <tr><td colspan="7" style="font-weight:bold;font-size:13px">${pLabel} List</td></tr>
+        <tr>
+          <th style="${th}">S.No</th><th style="${th}">${pLabel} No</th><th style="${th}">Facing</th>
+          <th style="${th}">Size (Sq.Yds)</th><th style="${th}">Dimensions</th>
+        </tr>
+        ${detailRows}
+      </table></body></html>`;
+
+    const blob = new Blob([html], { type: "application/vnd.ms-excel" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${selectedProject.replace(/\s+/g, "_")}_Available_${pLabel}s_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xls`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockedVillas, activePlots, selectedProject, activeShare]);
+
   // Close export menu on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -945,13 +1041,12 @@ export default function MasterPlanPage() {
 
   // Counts
   const praneethAvailable = activePlots.filter(
-    (p) => getVillaCategory(p.villa) === "praneeth" && !blockedVillas.has(p.villa)
+    (p) => getVillaCategory(p.villa) === "praneeth" && statusOf(p.villa) === null
   ).length;
-  const blockedCount = blockedVillas.size;
-  const blockTypes = Array.from(blockedVillas.values()).map((v) => getBlockType(v.customerName));
+  const blockTypes = activePlots.map((p) => statusOf(p.villa));
   const hmdaBlockedCount = blockTypes.filter((t) => t === "hmda").length;
   const installmentBlockedCount = blockTypes.filter((t) => t === "installment").length;
-  const otherBlockedCount = blockedCount - hmdaBlockedCount - installmentBlockedCount;
+  const otherBlockedCount = blockTypes.filter((t) => t === "other").length;
   const landlordCount = activePlots.filter((p) => getVillaCategory(p.villa) === "landlord").length;
 
   // Legend boxes double as filters for the size/facing tables below them
@@ -965,11 +1060,11 @@ export default function MasterPlanPage() {
   const activeLegend = legendItems.find((i) => i.key === selectedLegend) ?? legendItems[0];
 
   function matchesLegend(villa: number): boolean {
-    const blocking = blockedVillas.get(villa);
+    const type = statusOf(villa);
     switch (selectedLegend) {
-      case "available": return getVillaCategory(villa) === "praneeth" && !blocking;
+      case "available": return getVillaCategory(villa) === "praneeth" && type === null;
       case "landlord": return getVillaCategory(villa) === "landlord";
-      default: return !!blocking && getBlockType(blocking.customerName) === selectedLegend;
+      default: return type === selectedLegend;
     }
   }
 
@@ -1061,6 +1156,13 @@ export default function MasterPlanPage() {
                   >
                     <span className="w-4 h-3 rounded border border-gray-300" style={{ background: "linear-gradient(135deg, #FFF299 50%, #f9c4cb 50%)" }} />
                     Full Data
+                  </button>
+                  <button
+                    onClick={handleExportAvailable}
+                    className="w-full text-left px-4 py-2.5 text-sm hover:bg-gray-50 flex items-center gap-2"
+                  >
+                    <span className="w-4 h-3 rounded border border-gray-300" style={{ background: "#FFF299" }} />
+                    Available Villas
                   </button>
                   <button
                     onClick={handleExportBlocked}
@@ -1203,8 +1305,9 @@ export default function MasterPlanPage() {
                 let border = paintShareColors ? "1px solid rgba(0,0,0,0.15)" : "1px solid rgba(0,0,0,0.04)";
                 const cursor = "pointer";
 
-                if (isBlocked) {
-                  const colors = BLOCK_COLORS[getBlockType(blockedVillas.get(plot.villa)?.customerName)];
+                const plotType = statusOf(plot.villa);
+                if (plotType) {
+                  const colors = BLOCK_COLORS[plotType];
                   bg = colors.fill;
                   border = `2px solid ${colors.stroke}`;
                 } else if (isSelected) {
@@ -1215,7 +1318,7 @@ export default function MasterPlanPage() {
                   border = "2px solid #f59e0b";
                 }
 
-                const statusLabel = isBlocked ? "BLOCKED" : "";
+                const statusLabel = plotType === "other" ? "BLOCKED" : plotType ? BLOCK_COLORS[plotType].label : "";
 
                 return (
                   <div
@@ -1271,7 +1374,7 @@ export default function MasterPlanPage() {
                       overflow: "hidden",
                     }}
                   >
-                    {paintShareColors && !isBlocked && (
+                    {paintShareColors && !plotType && (
                       // The fill hides the image's own labels, so redraw number + size in black
                       <span
                         style={{
@@ -1299,7 +1402,7 @@ export default function MasterPlanPage() {
                         style={{
                           fontSize: "clamp(4px, 0.5vw, 8px)",
                           fontWeight: 700,
-                          color: "#dc2626",
+                          color: plotType === "other" ? "#dc2626" : "#fff",
                           textTransform: "uppercase",
                           letterSpacing: "0.3px",
                           pointerEvents: "none",
@@ -1342,6 +1445,11 @@ export default function MasterPlanPage() {
                   >
                     <div style={{ fontWeight: 700, marginBottom: "2px" }}>{plotLabel(selectedProject)} {hovPlot.villa}</div>
                     <div>{hovPlot.sqYards} Sq.Yards{hovPlot.dimensions ? ` (${hovPlot.dimensions})` : ""} &bull; {hovPlot.facing} Facing</div>
+                    {(() => { const t = statusOf(hovPlot.villa); return t && t !== "other" ? (
+                      <div style={{ color: "#c4b5fd", marginTop: "3px", fontWeight: 600 }}>
+                        {t === "hmda" ? "HMDA General Mortgage" : "HMDA Installment Mortgage"}
+                      </div>
+                    ) : null; })()}
                     {hovBlocked && blocker && (
                       <div style={{ color: "#fca5a5", marginTop: "3px", fontWeight: 600 }}>
                         Blocked: {blocker.customerName}
