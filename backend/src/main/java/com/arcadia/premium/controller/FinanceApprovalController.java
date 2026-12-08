@@ -69,9 +69,13 @@ public class FinanceApprovalController {
         });
     }
 
-    @PostMapping("/{id}/withdraw")
+    /** Cancel instead of delete: {"reason": "..."}. Requests are never deleted, not even by the admin. */
+    @PostMapping("/{id}/cancel")
     @PreAuthorize(EDIT)
-    public ResponseEntity<?> withdraw(@PathVariable Long id, Authentication auth) { return run(() -> service.withdraw(id, auth)); }
+    public ResponseEntity<?> cancel(@PathVariable Long id, @RequestBody(required = false) Map<String, Object> body, Authentication auth) {
+        String reason = body == null || body.get("reason") == null ? null : String.valueOf(body.get("reason"));
+        return run(() -> service.cancel(id, reason, auth));
+    }
 
     /** Partner's decision: {"decision": "APPROVED" | "REJECTED" | "QUERY", "remarks": "..."} */
     @PostMapping("/{id}/decision")
@@ -135,22 +139,6 @@ public class FinanceApprovalController {
         } catch (java.io.IOException e) {
             return ResponseEntity.status(500).body(Map.of("error", "Could not read the file"));
         }
-    }
-
-    /** Admin: delete a request for good (approvals, payments, history and attachment go with it) */
-    @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> delete(@PathVariable Long id, Authentication auth) {
-        return run(() -> service.deleteRequests(List.of(id), auth));
-    }
-
-    @PostMapping("/delete-many")
-    @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<?> deleteMany(@RequestBody Map<String, Object> body, Authentication auth) {
-        List<Long> ids = new ArrayList<>();
-        if (body.get("ids") instanceof List<?> l) for (Object o : l) if (o instanceof Number n) ids.add(n.longValue());
-        if (ids.isEmpty()) return ResponseEntity.badRequest().body(Map.of("error", "Select requests to delete"));
-        return run(() -> service.deleteRequests(ids, auth));
     }
 
     /** Admin: who are the partners (approvers) and the accounts team */

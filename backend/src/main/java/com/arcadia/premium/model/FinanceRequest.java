@@ -16,8 +16,16 @@ public class FinanceRequest {
 
     @Column(unique = true, length = 20)
     private String requestNo;
+    /** The project the money comes from */
     @Column(length = 120)
     private String projectName;
+    /** The project the money is spent on */
+    @Column(length = 120)
+    private String toProjectName;
+    /** Why the request was cancelled (requests are never deleted) */
+    @Column(columnDefinition = "TEXT")
+    private String cancelReason;
+    private String cancelledByName;
     @Column(nullable = false, length = 40)
     private String type;
     /** Reason, when the type is "Other" */
@@ -52,6 +60,12 @@ public class FinanceRequest {
     public void setRequestNo(String requestNo) { this.requestNo = requestNo; }
     public String getProjectName() { return projectName; }
     public void setProjectName(String projectName) { this.projectName = projectName; }
+    public String getToProjectName() { return toProjectName; }
+    public void setToProjectName(String toProjectName) { this.toProjectName = toProjectName; }
+    public String getCancelReason() { return cancelReason; }
+    public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
+    public String getCancelledByName() { return cancelledByName; }
+    public void setCancelledByName(String cancelledByName) { this.cancelledByName = cancelledByName; }
     public String getTypeNotes() { return typeNotes; }
     public void setTypeNotes(String typeNotes) { this.typeNotes = typeNotes; }
     public String getType() { return type; }

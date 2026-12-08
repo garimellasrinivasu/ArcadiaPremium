@@ -38,7 +38,8 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const hrs = (h: number) => (h < 24 ? `${Math.max(1, Math.round(h))} h` : `${(h / 24).toFixed(1)} days`);
 const sum = (rs: Req[]) => rs.reduce((s, r) => s + r.amount, 0);
 const isOpen = (r: Req) => r.status === "PENDING" || r.status === "QUERY";
-const STATUS: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" };
+const STATUS: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", CANCELLED: "Cancelled", WITHDRAWN: "Withdrawn" };
+const isCancelled = (r: Req) => r.status === "CANCELLED" || r.status === "WITHDRAWN";
 
 /* ---------------------------------------------------------------- building the slides */
 
@@ -46,7 +47,7 @@ export function buildDeck(all: Req[], partners: Member[], from: string, to: stri
   const today = todayIso();
   const inP = (d: string) => (!from || d >= from) && (!to || d <= to);
   const raised = all.filter((r) => inP(day(r.raisedAt)));
-  const live = raised.filter((r) => r.status !== "WITHDRAWN");
+  const live = raised.filter((r) => !isCancelled(r));
   const approved = live.filter((r) => r.status === "APPROVED");
   const open = live.filter(isOpen);
   const rejected = live.filter((r) => r.status === "REJECTED");
@@ -181,7 +182,7 @@ export function buildDeck(all: Req[], partners: Member[], from: string, to: stri
     }
   }
   const trend = buckets.slice(-16);
-  const allPays = all.filter((r) => r.status !== "WITHDRAWN").flatMap((r) => r.payments);
+  const allPays = all.filter((r) => !isCancelled(r)).flatMap((r) => r.payments);
   slides.push({
     title: span <= 14 ? "Day by day: raised vs paid" : span <= 120 ? "Week by week: raised vs paid" : "Month by month: raised vs paid",
     subtitle: span <= 14 || span > 120 ? periodLabel : `${periodLabel} · weeks start on Monday`,

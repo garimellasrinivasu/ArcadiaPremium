@@ -438,7 +438,7 @@ export default function MasterPlanPage() {
       ? "/redfern_masterplan.png"
       : isKalpavruksha(selectedProject)
         ? "/kalpavruksha_masterplan.png"
-        : "/masterplan_colored.png";
+        : "/masterplan_colored.png?v=20261204";
 
   function getVillaCategory(villaNum: number): VillaCategory {
     if (activeShare.has(villaNum)) return "praneeth";

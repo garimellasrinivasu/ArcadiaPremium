@@ -56,7 +56,7 @@ export default function WorkExecutionUpdatesPage() {
       ? "/redfern_masterplan.png"
       : isKalpavruksha(selectedProject)
         ? "/kalpavruksha_masterplan.png"
-        : "/masterplan_colored.png";
+        : "/masterplan_colored.png?v=20261204";
 
   const projectHasMasterPlan = hasMasterPlan(selectedProject);
 

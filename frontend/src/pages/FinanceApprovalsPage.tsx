@@ -12,10 +12,11 @@ export interface Payment {
   approvalsAtPayment: number; partnersAtPayment: number; recordedByName: string; recordedAt: string;
 }
 export interface Req {
-  id: number; requestNo: string; projectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
+  id: number; requestNo: string; projectName: string | null; toProjectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
   paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
   raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
   fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
+  cancelReason: string | null; cancelledByName: string | null;
   approvals: Approval[]; payments: Payment[]; paidAmount: number; balance: number;
   events?: { at: string; by: string; kind: string; text: string }[];
   whatsApp?: { name: string; status: "SENT" | "FAILED" | "NO_PHONE" | "OFF" | "PENDING"; error?: string }[];
@@ -52,12 +53,16 @@ const whatsAppSummary = (wa: Req["whatsApp"]) => {
 };
 const mondayOf = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); const wd = (d.getUTCDay() + 6) % 7; return addDays(iso, -wd); };
 
-const STATUS_LABEL: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", WITHDRAWN: "Withdrawn" };
+const STATUS_LABEL: Record<string, string> = { PENDING: "Pending", QUERY: "Query", APPROVED: "Approved", REJECTED: "Rejected", CANCELLED: "Cancelled", WITHDRAWN: "Withdrawn" };
 const STATUS_CHIP: Record<string, string> = {
   PENDING: "bg-amber-100 text-amber-800", QUERY: "bg-orange-100 text-orange-800", APPROVED: "bg-green-100 text-green-800",
-  REJECTED: "bg-red-100 text-red-700", WITHDRAWN: "bg-gray-200 text-gray-600",
+  REJECTED: "bg-red-100 text-red-700", CANCELLED: "bg-gray-200 text-gray-600 line-through", WITHDRAWN: "bg-gray-200 text-gray-600",
 };
 const isOpen = (r: Req) => r.status === "PENDING" || r.status === "QUERY";
+/** Cancelled (and older "withdrawn") requests stay on record but are left out of every total */
+const isCancelled = (r: Req): boolean => r.status === "CANCELLED" || r.status === "WITHDRAWN";
+/** The project the money is spent on; older requests had only one project field */
+const toProj = (r: Req) => r.toProjectName || r.projectName || "";
 const pendingWith = (r: Req) => (isOpen(r) ? r.approvals.filter((a) => a.decision === "PENDING" || a.decision === "QUERY") : []);
 const approvedCount = (r: Req) => r.approvals.filter((a) => a.decision === "APPROVED").length;
 /** Chip colour for "paid with n of total approvals" */
@@ -83,7 +88,7 @@ function Avatars({ r }: { r: Req }) {
 }
 
 function PayCell({ r }: { r: Req }) {
-  if (r.status === "WITHDRAWN") return <span className="text-xs text-gray-400">—</span>;
+  if (isCancelled(r)) return <span className="text-xs text-gray-400">—</span>;
   if (r.status === "REJECTED") {
     return r.payments.length ? <span className={`${chip} bg-gray-800 text-white`}>🚫 Stop · {inr(r.paidAmount)} paid before reject</span>
       : <span className={`${chip} bg-gray-800 text-white`}>🚫 Do not pay</span>;
@@ -137,7 +142,7 @@ export default function FinanceApprovalsPage() {
   const partners = useMemo(() => (me?.members || []).filter((m) => m.role === "PARTNER"), [me]);
   const myPartnerId = me?.partnerUserId ?? null;
   const waitingForMe = useMemo(() => (myPartnerId == null ? [] : reqs.filter((r) => pendingWith(r).some((a) => a.partnerUserId === myPartnerId))), [reqs, myPartnerId]);
-  const toPay = useMemo(() => reqs.filter((r) => r.status !== "WITHDRAWN" && r.status !== "REJECTED" && r.balance > 0.004), [reqs]);
+  const toPay = useMemo(() => reqs.filter((r) => !isCancelled(r) && r.status !== "REJECTED" && r.balance > 0.004), [reqs]);
 
   // Partners land on their own queue, accounts on payments, everyone else on the list
   useEffect(() => {
@@ -203,7 +208,6 @@ export default function FinanceApprovalsPage() {
 
       {detail && (
         <DetailModal r={detail} me={me} onClose={() => setDetail(null)} onPay={() => setPayFor(detail)} onError={setError}
-          onDeleted={async (no) => { setDetail(null); flash(`${no} deleted`); await load(); }}
           onChanged={async (r, msg) => { if (msg) flash(msg); setDetail(r); await refreshAfter(r); }} />
       )}
       {payFor && (
@@ -226,8 +230,9 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
   const [project, setProject] = useState("");
   const today = todayIso();
   const from = period === "week" ? mondayOf(today) : period === "month" ? today.slice(0, 8) + "01" : period === "year" ? today.slice(0, 5) + "01-01" : "0000";
-  const projects = [...new Set(reqs.map((r) => r.projectName).filter(Boolean))] as string[];
-  const scoped = reqs.filter((r) => r.status !== "WITHDRAWN" && (!project || r.projectName === project));
+  const projects = [...new Set(reqs.map(toProj).filter(Boolean))].sort();
+  const scoped = reqs.filter((r) => !isCancelled(r) && (!project || toProj(r) === project));
+  const cancelled = reqs.filter((r) => isCancelled(r) && (!project || toProj(r) === project) && day(r.raisedAt) >= from);
   const inPeriod = scoped.filter((r) => day(r.raisedAt) >= from);
   const sum = (rs: Req[]) => rs.reduce((s, r) => s + r.amount, 0);
   const approved = inPeriod.filter((r) => r.status === "APPROVED");
@@ -253,6 +258,8 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
   });
   const maxP = Math.max(1, ...byPartner.map((b) => b.count));
   const types = [...new Set(inPeriod.map((r) => r.type))].map((t) => ({ t, amt: sum(inPeriod.filter((r) => r.type === t)) })).sort((a, b) => b.amt - a.amt);
+  const byProj = [...new Set(inPeriod.map(toProj))].map((t) => ({ t: t || "(not set)", amt: sum(inPeriod.filter((r) => toProj(r) === t)) })).sort((a, b) => b.amt - a.amt);
+  const maxPj = Math.max(1, ...byProj.map((t) => t.amt));
   const maxT = Math.max(1, ...types.map((t) => t.amt));
   const weeks = Array.from({ length: 8 }, (_, i) => addDays(mondayOf(today), -7 * (7 - i)));
   const wk = weeks.map((w) => {
@@ -280,18 +287,20 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
         </div>
         {projects.length > 1 && (
           <select value={project} onChange={(e) => setProject(e.target.value)} className="border rounded-lg px-2 py-1 bg-white">
-            <option value="">All projects</option>{projects.map((p) => <option key={p}>{p}</option>)}
+            <option value="">To project: all</option>{projects.map((p) => <option key={p}>{p}</option>)}
           </select>
         )}
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-2 lg:grid-cols-7 gap-3">
         {tile("Raised", inPeriod.length, inr(sum(inPeriod)))}
         {tile(`Fully approved (${total}/${total})`, approved.length, inr(sum(approved)), "text-green-700")}
         {tile("Pending approval (now)", pending.length, `${inr(sum(pending))}${old.length ? ` · ${old.length} older than 3 days` : ""}`, "text-amber-600", "ring-2 ring-amber-300")}
         {tile("Rejected · do not pay", rejected.length, `${inr(sum(rejected))} · ${rejPaid.length} paid`, "text-red-600")}
         {tile("Paid", new Set(pays.map(({ r }) => r.id)).size, inr(pays.reduce((s, { p }) => s + p.amount, 0)), "text-blue-700")}
         {tile(`Paid before ${total}/${total} approval`, early.length, `${inr(early.reduce((s, { p }) => s + p.amount, 0))}${nowFull ? ` · ${nowFull} now fully approved` : ""}`, "text-red-600", early.length ? "ring-2 ring-red-200" : "")}
+        {tile("Cancelled", cancelled.length, `${inr(sum(cancelled))} · not counted`, "text-gray-500")}
       </div>
+      <p className="text-xs text-gray-500 -mt-2">Cancelled requests are left out of every other number on this page.</p>
 
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="bg-white rounded-xl p-4 shadow-sm">
@@ -358,6 +367,15 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
             )) : <p className="text-gray-400">No requests in this period</p>}
           </div>
         </div>
+        <div className="bg-white rounded-xl p-4 shadow-sm lg:col-span-2">
+          <h3 className="font-semibold mb-3">By project the money is spent on (raised in period)</h3>
+          <div className="space-y-2 text-sm">
+            {byProj.length ? byProj.map((t) => (
+              <div key={t.t}><div className="flex justify-between"><span>{t.t}</span><b>{lakh(t.amt)}</b></div>
+                <div className="h-2 bg-gray-100 rounded"><div className="h-2 bg-teal-500 rounded" style={{ width: `${(t.amt / maxPj) * 100}%` }} /></div></div>
+            )) : <p className="text-gray-400">No requests in this period</p>}
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -367,15 +385,16 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
 
 function requestRows(rs: Req[]) {
   return rs.map((r) => ({
-    "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "Project": r.projectName || "",
+    "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "From project": r.projectName || "", "To project": toProj(r),
     "Type": r.type, "Other – reason": r.typeNotes || "", "Paid to": r.paidTo, "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
     "Needed by": formatDate(r.neededBy), "Approval": STATUS_LABEL[r.status] || r.status,
     ...Object.fromEntries(r.approvals.map((a) => [a.partnerName, a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`])),
     "Pending with": pendingWith(r).map((a) => a.partnerName).join(", "),
     "Fully approved on": formatDateTime(r.fullyApprovedAt),
-    "Paid (₹)": r.paidAmount, "Balance (₹)": r.status === "WITHDRAWN" ? 0 : r.balance,
+    "Paid (₹)": r.paidAmount, "Balance (₹)": isCancelled(r) ? 0 : r.balance,
     "Payments": r.payments.map((p) => `${formatDate(p.paidOn)} ${inr(p.amount)} ${p.reference} (${p.approvalsAtPayment} of ${p.partnersAtPayment})`).join("; "),
     "Least approvals when paid": r.payments.length ? Math.min(...r.payments.map((p) => p.approvalsAtPayment)) : "",
+    "Cancelled": isCancelled(r) ? `${r.cancelledByName || ""}${r.cancelReason ? ": " + r.cancelReason : ""}` : "",
   }));
 }
 
@@ -462,7 +481,7 @@ function DeckDialog({ reqs, partners, onClose, onError }: { reqs: Req[]; partner
   };
   if (viewing) return <DeckViewer deck={viewing} onClose={onClose} onDownload={() => void download(viewing)} downloading={downloading} />;
   const [from, to] = periodRange(period);
-  const count = reqs.filter((r) => (!from || day(r.raisedAt) >= from) && (!to || day(r.raisedAt) <= to) && r.status !== "WITHDRAWN").length;
+  const count = reqs.filter((r) => (!from || day(r.raisedAt) >= from) && (!to || day(r.raisedAt) <= to) && !isCancelled(r)).length;
   return (
     <div className="fixed inset-0 z-[75] bg-black/40 flex items-end sm:items-center justify-center" onClick={onClose}>
       <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-xl p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
@@ -491,6 +510,8 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   const [fPaid, setFPaid] = useState("");
   const [fType, setFType] = useState("");
   const [fWith, setFWith] = useState("");
+  const [fProj, setFProj] = useState("");
+  const projOptions = useMemo(() => [...new Set(reqs.map(toProj).filter(Boolean))].sort(), [reqs]);
   const [period, setPeriod] = useState<Period>(NO_PERIOD);
   const [from, to] = periodRange(period);
   const [sortK, setSortK] = useState("raised");
@@ -498,13 +519,14 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [busy, setBusy] = useState(false);
   const [showF, setShowF] = useState(false);
-  const nF = [fStatus, fPaid, fType, fWith, period.mode].filter(Boolean).length;
+  const nF = [fStatus, fPaid, fType, fWith, fProj, period.mode].filter(Boolean).length;
 
   const rows = useMemo(() => {
     const t = q.trim().toLowerCase();
     const out = reqs.filter((r) =>
-      (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, r.projectName || "", ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
+      (!t || [r.requestNo, r.paidTo, r.purpose, r.raisedByName, r.type, r.projectName || "", toProj(r), ...r.payments.map((p) => p.reference)].join(" ").toLowerCase().includes(t))
       && (!fStatus || r.status === fStatus)
+      && (!fProj || toProj(r) === fProj)
       && (!fType || r.type === fType)
       && (!fWith || pendingWith(r).some((a) => String(a.partnerUserId) === fWith))
       && (!from || day(r.raisedAt) >= from) && (!to || day(r.raisedAt) <= to)
@@ -512,14 +534,17 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         : fPaid === "unpaid" ? r.payments.length === 0 : r.payments.some((p) => p.approvalsAtPayment < p.partnersAtPayment))));
     const val = (r: Req): string | number => ({
       no: r.id, raised: r.raisedAt, by: r.raisedByName.toLowerCase(), type: (r.type + r.paidTo).toLowerCase(), amt: r.amount,
-      status: r.status, paid: r.paidAmount, need: r.neededBy || "9999",
+      status: r.status, paid: r.paidAmount, need: r.neededBy || "9999", proj: toProj(r).toLowerCase(),
     } as Record<string, string | number>)[sortK];
     return out.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
-  }, [reqs, q, fStatus, fPaid, fType, fWith, from, to, sortK, dir]);
+  }, [reqs, q, fStatus, fPaid, fType, fWith, fProj, from, to, sortK, dir]);
+  const live = rows.filter((r) => !isCancelled(r));
+  const nCancelled = rows.length - live.length;
+  const footer = `${live.length} request(s) · ${inr(live.reduce((s2, r) => s2 + r.amount, 0))}${nCancelled ? ` · ${nCancelled} cancelled (not counted)` : ""}`;
 
   const canApprove = (r: Req) => me.partnerUserId != null && pendingWith(r).some((a) => a.partnerUserId === me.partnerUserId);
-  // Partners tick requests to approve them together; the admin can also tick any request to delete it
-  const canSelect = (r: Req) => canApprove(r) || me.admin;
+  // Partners tick requests to approve them together
+  const canSelect = (r: Req) => canApprove(r);
   const selectable = rows.filter(canSelect);
   const toApprove = [...sel].filter((id) => { const r = reqs.find((x) => x.id === id); return !!r && canApprove(r); });
   const sorter = (k: string, label: string, right = false) => (
@@ -535,20 +560,6 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
       setSel(new Set());
       if (r.skipped.length) onError("Not approved: " + r.skipped.join("; "));
       await onDone(`${r.approved} approved`);
-    } catch (e) { onError(errOf(e)); }
-    setBusy(false);
-  };
-  const deleteSelected = async () => {
-    const chosen = reqs.filter((r) => sel.has(r.id));
-    if (!chosen.length) return;
-    const paid = chosen.filter((r) => r.payments.length).length;
-    if (!confirm(`Permanently delete ${chosen.length} request${chosen.length === 1 ? "" : "s"} (${chosen.map((r) => r.requestNo).join(", ")})?\n\n`
-      + `Their approvals, ${paid ? `payments (${paid} with payments), ` : ""}history and attached bills are deleted too. This can't be undone.`)) return;
-    setBusy(true);
-    try {
-      const r = (await api.post<{ deleted: string[] }>("/finance-approvals/delete-many", { ids: chosen.map((x) => x.id) })).data;
-      setSel(new Set());
-      await onDone(`Deleted ${r.deleted.join(", ")}`);
     } catch (e) { onError(errOf(e)); }
     setBusy(false);
   };
@@ -578,6 +589,11 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
           <select value={fType} onChange={(e) => setFType(e.target.value)} className={`${inp} sm:w-auto`}>
             <option value="">All types</option>{me.types.map((t) => <option key={t}>{t}</option>)}
           </select>
+          {projOptions.length > 0 && (
+            <select value={fProj} onChange={(e) => setFProj(e.target.value)} className={`${inp} sm:w-auto`}>
+              <option value="">To project: all</option>{projOptions.map((p) => <option key={p}>{p}</option>)}
+            </select>
+          )}
           {!mine && me.seesAll && (
             <select value={fWith} onChange={(e) => setFWith(e.target.value)} className={`${inp} sm:w-auto`}>
               <option value="">Pending with: anyone</option>{partners.map((p) => <option key={p.userId} value={p.userId}>{p.displayName}</option>)}
@@ -589,7 +605,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
             <option value="amt:-1">Sort: amount, high to low</option><option value="amt:1">Sort: amount, low to high</option>
             <option value="need:1">Sort: needed by, soonest</option><option value="status:1">Sort: approval status</option><option value="paid:-1">Sort: most paid</option>
           </select>
-          {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setPeriod(NO_PERIOD); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
+          {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setFProj(""); setPeriod(NO_PERIOD); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
         </div>
       </div>
       {sel.size > 0 && (
@@ -597,7 +613,6 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
           <span>{sel.size} selected</span>
           <button onClick={() => setSel(new Set())} className="text-blue-700 hover:underline text-xs">Clear</button>
           <span className="ml-auto" />
-          {me.admin && <button onClick={() => void deleteSelected()} disabled={busy} className="px-3 py-1.5 rounded-lg border border-red-400 text-red-700 bg-white font-semibold disabled:opacity-50">🗑 Delete</button>}
           {toApprove.length > 0 && <button onClick={() => void approveSelected()} disabled={busy} className="px-3 py-1.5 rounded-lg bg-green-600 text-white font-semibold disabled:opacity-50">✓ Approve{toApprove.length !== sel.size ? ` ${toApprove.length}` : ""}</button>}
         </div>
       )}
@@ -606,11 +621,11 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         {selectable.length > 0 && (
           <label className="flex items-center gap-2 text-sm text-gray-600 px-1">
             <input type="checkbox" className="w-5 h-5" checked={selectable.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} />
-            {me.admin ? `Select all (${selectable.length})` : `Select all I can approve (${selectable.length})`}
+            {`Select all I can approve (${selectable.length})`}
           </label>
         )}
         {rows.map((r) => (
-          <div key={r.id} onClick={() => onOpen(r.id)} className="bg-white rounded-xl shadow-sm p-3 active:bg-blue-50 flex gap-3">
+          <div key={r.id} onClick={() => onOpen(r.id)} className={`bg-white rounded-xl shadow-sm p-3 active:bg-blue-50 flex gap-3 ${isCancelled(r) ? "opacity-50" : ""}`}>
             {canSelect(r) && (
               <input type="checkbox" className="w-5 h-5 mt-1 shrink-0" checked={sel.has(r.id)} onClick={(e) => e.stopPropagation()}
                 onChange={(e) => { const s2 = new Set(sel); if (e.target.checked) s2.add(r.id); else s2.delete(r.id); setSel(s2); }} />
@@ -624,6 +639,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <div className="font-bold whitespace-nowrap">{inr(r.amount)}</div>
               </div>
               <div className="text-xs text-gray-500 break-words">{typeText(r)} · by {r.raisedByName}</div>
+              {toProj(r) && <div className="text-xs"><span className={`${chip} bg-teal-50 text-teal-800`}>➜ {toProj(r)}</span>{r.projectName && r.projectName !== toProj(r) && <span className="text-gray-400 ml-1">from {r.projectName}</span>}</div>}
               <div className="flex flex-wrap items-center gap-2">
                 <Avatars r={r} />
                 <span className={`${chip} ${STATUS_CHIP[r.status] || ""}`}>{STATUS_LABEL[r.status] || r.status}</span>
@@ -634,7 +650,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
           </div>
         ))}
         {!rows.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</div>}
-        <div className="text-xs text-gray-500 px-1">{rows.length} request(s) · {inr(rows.reduce((s2, r) => s2 + r.amount, 0))}</div>
+        <div className="text-xs text-gray-500 px-1">{footer}</div>
       </div>
       <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
         <table className="w-full text-sm">
@@ -642,15 +658,15 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
             <tr>
               {selectable.length > 0 && (
                 <th className="px-3 py-2 w-8"><input type="checkbox" checked={selectable.length > 0 && selectable.every((r) => sel.has(r.id))}
-                  onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title={me.admin ? "Select all" : "Select all you can approve"} /></th>
+                  onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title="Select all you can approve" /></th>
               )}
-              {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("amt", "Amount", true)}
+              {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("proj", "To project")}{sorter("amt", "Amount", true)}
               <th className="text-left px-3 py-2">Approvals</th>{sorter("status", "Approval")}{sorter("paid", "Payment")}
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id} className="border-t hover:bg-blue-50/40 cursor-pointer align-top" onClick={() => onOpen(r.id)}>
+              <tr key={r.id} className={`border-t hover:bg-blue-50/40 cursor-pointer align-top ${isCancelled(r) ? "opacity-50" : ""}`} onClick={() => onOpen(r.id)}>
                 {selectable.length > 0 && (
                   <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                     {canSelect(r) && <input type="checkbox" checked={sel.has(r.id)} onChange={(e) => { const s = new Set(sel); if (e.target.checked) s.add(r.id); else s.delete(r.id); setSel(s); }} />}
@@ -659,7 +675,8 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.raisedAt)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{r.raisedByName}</td>
-                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{typeText(r)}{r.projectName ? ` · ${r.projectName}` : ""}</div><div>{r.paidTo}</div></td>
+                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{typeText(r)}</div><div>{r.paidTo}</div></td>
+                <td className="px-3 py-2 min-w-[140px]"><div>{toProj(r) || "—"}</div>{r.projectName && r.projectName !== toProj(r) && <div className="text-[11px] text-gray-400">from {r.projectName}</div>}</td>
                 <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
                 <td className="px-3 py-2 whitespace-nowrap"><Avatars r={r} /></td>
                 <td className="px-3 py-2">
@@ -669,11 +686,11 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <td className="px-3 py-2"><PayCell r={r} /></td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={9} className="p-6 text-center text-gray-400">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</td></tr>}
+            {!rows.length && <tr><td colSpan={10} className="p-6 text-center text-gray-400">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</td></tr>}
           </tbody>
         </table>
         <div className="px-3 py-2 text-xs text-gray-500 border-t flex flex-wrap justify-between gap-2">
-          <span>{rows.length} request(s) · {inr(rows.reduce((s, r) => s + r.amount, 0))}</span><span>Click a row to open it · click a column title to sort</span>
+          <span>{footer}</span><span>Click a row to open it · click a column title to sort</span>
         </div>
       </div>
     </section>
@@ -912,14 +929,15 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
   const prev = kind === "week" ? { start: addDays(P.start, -7), end: P.start }
     : { start: new Date(Date.UTC(+P.start.slice(0, 4), +P.start.slice(5, 7) - 2, 1)).toISOString().slice(0, 10), end: P.start };
 
-  const live = reqs.filter((r) => r.status !== "WITHDRAWN");
+  const live = reqs.filter((r) => !isCancelled(r));
   const stats = (s: string, e: string) => {
     const raised = live.filter((r) => day(r.raisedAt) >= s && day(r.raisedAt) < e);
     const approved = live.filter((r) => r.fullyApprovedAt && day(r.fullyApprovedAt) >= s && day(r.fullyApprovedAt) < e);
     const rejected = live.filter((r) => r.status === "REJECTED" && r.closedAt && day(r.closedAt) >= s && day(r.closedAt) < e);
     const pays = live.flatMap((r) => r.payments.map((p) => ({ p, r }))).filter(({ p }) => p.paidOn >= s && p.paidOn < e);
     const carried = live.filter((r) => day(r.raisedAt) < e && (isOpen(r) ? true : (r.fullyApprovedAt && day(r.fullyApprovedAt) >= e) || (r.closedAt && day(r.closedAt) >= e)));
-    return { raised, approved, rejected, pays, carried };
+    const cancelled = reqs.filter((r) => isCancelled(r) && day(r.raisedAt) >= s && day(r.raisedAt) < e);
+    return { raised, approved, rejected, pays, carried, cancelled };
   };
   const cur = stats(P.start, P.end), before = stats(prev.start, prev.end);
   const sum = (rs: Req[]) => rs.reduce((s, r) => s + r.amount, 0);
@@ -957,6 +975,7 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
       ["Rejected", cur.rejected.length, sum(cur.rejected), before.rejected.length, sum(before.rejected)],
       ["Payments made", cur.pays.length, paySum(cur.pays), before.pays.length, paySum(before.pays)],
       ["Still pending at period end", cur.carried.length, sum(cur.carried), before.carried.length, sum(before.carried)],
+      ["Cancelled (not counted above)", cur.cancelled.length, sum(cur.cancelled), before.cancelled.length, sum(before.cancelled)],
       [], ["Paid vs approvals at time of payment"], ["Paid with", "Payments", "Amount (₹)", "Fully approved later", "Still not fully approved"],
       ...groups.map((x) => [x.n === 0 ? "0 approvals" : `${x.n} of ${total} approvals`, x.g.length, paySum(x.g), x.n >= total ? "" : x.later, x.n >= total ? "" : x.still]),
       ["Rejected but paid", rejPaid.length, paySum(rejPaid), "", ""],
@@ -1049,7 +1068,7 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
     setAddingType(false);
   };
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  const [f, setF] = useState({ projectName: "", type: me.types[0], typeNotes: "", paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
+  const [f, setF] = useState({ projectName: "", toProjectName: "", type: me.types[0], typeNotes: "", paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
@@ -1058,13 +1077,14 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
     api.get<{ id: number; name: string }[]>("/projects/active").then((r) => {
       setProjects(r.data);
       const def = r.data.find((p) => /arcadia/i.test(p.name)) || (r.data.length === 1 ? r.data[0] : undefined);
-      if (def) setF((x) => (x.projectName ? x : { ...x, projectName: def.name }));
+      if (def) setF((x) => (x.projectName ? x : { ...x, projectName: def.name, toProjectName: x.toProjectName || def.name }));
     }).catch(() => {});
   }, []);
   const set = (k: string, v: unknown) => setF((x) => ({ ...x, [k]: v }));
   const amt = Number(f.amount.replace(/,/g, "")) || 0;
   const submit = async () => {
     setErr("");
+    if (!f.toProjectName) return setErr("Choose the project the money is spent on (To project)");
     if (!f.paidTo.trim()) return setErr("Enter who is being paid");
     if (!(amt > 0)) return setErr("Enter an amount greater than 0");
     if (f.type === "Other" && !f.typeNotes.trim()) return setErr("Type is \"Other\": please write the reason in the notes box");
@@ -1088,8 +1108,10 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
       <div className="bg-white rounded-xl p-4 sm:p-5 shadow-sm lg:col-span-2 space-y-4">
         <h2 className="text-lg font-bold">Raise a request</h2>
         <div className="grid sm:grid-cols-2 gap-3 text-sm">
-          <label className="space-y-1"><span className="text-xs text-gray-500">Project</span>
+          <label className="space-y-1"><span className="text-xs text-gray-500">From project (money comes from)</span>
             <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className={inp}><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">To project (money is spent on) *</span>
+            <select value={f.toProjectName} onChange={(e) => set("toProjectName", e.target.value)} className={`${inp} ${f.toProjectName && f.toProjectName !== f.projectName ? "border-teal-500 bg-teal-50/40" : ""}`}><option value="">— choose —</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Type *</span>
             <select value={newType !== null ? "__new__" : f.type} onChange={(e) => { if (e.target.value === "__new__") setNewType(""); else { setNewType(null); set("type", e.target.value); } }} className={inp}>
               {me.types.map((t) => <option key={t}>{t}</option>)}
@@ -1147,9 +1169,9 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
 
 /* ---------------------------------------------------------------- detail */
 
-function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
+function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
   r: Req; me: Me; onClose: () => void; onPay: () => void; onChanged: (r: Req, msg?: string) => Promise<void>;
-  onDeleted: (requestNo: string) => Promise<void>; onError: (e: string) => void;
+  onError: (e: string) => void;
 }) {
   const [remarks, setRemarks] = useState("");
   const [comment, setComment] = useState("");
@@ -1157,8 +1179,10 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
   const mine = me.partnerUserId != null ? r.approvals.find((a) => a.partnerUserId === me.partnerUserId) : undefined;
   const canDecide = !!mine && (mine.decision === "PENDING" || mine.decision === "QUERY") && isOpen(r);
   const isRequester = r.raisedByEmail.toLowerCase() === me.email.toLowerCase();
-  const canWithdraw = (isRequester || me.admin) && r.status === "PENDING" && r.payments.length === 0 && r.approvals.every((a) => a.decision === "PENDING");
-  const canAttach = r.status !== "WITHDRAWN" && (isRequester || me.seesAll);
+  // Requests are never deleted. The admin can cancel any unpaid request; the requester can cancel their own before any partner acts.
+  const canCancel = !isCancelled(r) && r.payments.length === 0
+    && (me.admin || (isRequester && r.status === "PENDING" && r.approvals.every((a) => a.decision === "PENDING")));
+  const canAttach = !isCancelled(r) && (isRequester || me.seesAll);
   const rej = r.status === "REJECTED";
 
   const act = async (fn: () => Promise<Req>, msg: string) => {
@@ -1189,11 +1213,11 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
     const fd = new FormData(); fd.append("file", file);
     await act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data, "Attachment added");
   };
-  const deleteRequest = async () => {
-    if (!confirm(`Permanently delete ${r.requestNo} (${inr(r.amount)} to ${r.paidTo})?\n\nIts approvals, ${r.payments.length ? `${r.payments.length} payment(s), ` : ""}history and attached bill are deleted too. This can't be undone.`)) return;
-    setBusy(true);
-    try { await api.delete(`/finance-approvals/${r.id}`); await onDeleted(r.requestNo); }
-    catch (e) { onError(errOf(e)); setBusy(false); }
+  const cancelRequest = () => {
+    const reason = window.prompt(`Cancel ${r.requestNo} (${inr(r.amount)} to ${r.paidTo})?\n\nIt stays on record but is no longer counted anywhere. Please give the reason:`);
+    if (reason === null) return;
+    if (!reason.trim()) { onError("Please give a reason for cancelling"); return; }
+    void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/cancel`, { reason })).data, `${r.requestNo} cancelled`);
   };
   const removePayment = async (p: Payment) => {
     if (!confirm(`Remove the payment of ${inr(p.amount)} dated ${formatDate(p.paidOn)} (${p.reference})? It stays in the history.`)) return;
@@ -1201,7 +1225,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
   };
 
   const payHead = rej ? (r.payments.length ? `🚫 Rejected by a partner after ${inr(r.paidAmount)} was paid. No more payments allowed.` : "🚫 Rejected by a partner. Accounts can't pay this request.")
-    : r.status === "WITHDRAWN" ? "Withdrawn by the requester"
+    : isCancelled(r) ? (r.status === "CANCELLED" ? `🚫 Cancelled by ${r.cancelledByName || "—"}${r.closedAt ? " on " + formatDateTime(r.closedAt) : ""}${r.cancelReason ? `: ${r.cancelReason}` : ""} · not counted in any totals` : "Withdrawn by the requester · not counted in any totals")
     : !r.payments.length ? `Not paid yet · ${approvedCount(r)} of ${r.approvals.length} approvals so far`
     : r.balance > 0.004 ? `💰 Part paid ${inr(r.paidAmount)} of ${inr(r.amount)} · balance ${inr(r.balance)}`
     : `💰 Fully paid ${inr(r.paidAmount)}${r.payments.length > 1 ? ` in ${r.payments.length} parts` : ""}`;
@@ -1249,7 +1273,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
         <div className={`rounded-xl p-3 border text-sm ${rej ? "bg-gray-800 text-white border-gray-800" : r.payments.some((p) => p.approvalsAtPayment < p.partnersAtPayment) ? "border-amber-300 bg-amber-50" : "border-blue-200 bg-blue-50"}`}>
           <div className="flex flex-wrap items-center gap-2">
             <span className="mr-auto">{payHead}</span>
-            {me.canPay && !rej && r.status !== "WITHDRAWN" && r.balance > 0.004 && (
+            {me.canPay && !rej && !isCancelled(r) && r.balance > 0.004 && (
               <button onClick={onPay} className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-semibold whitespace-nowrap">₹ {r.payments.length ? "Pay balance / part" : "Mark paid"}</button>
             )}
           </div>
@@ -1287,7 +1311,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
           <div>
             <h3 className="font-semibold mb-1">Details</h3>
             <dl className="grid grid-cols-3 gap-y-1">
-              {([["Project", r.projectName || "—"], ...(r.typeNotes ? [["Reason (Other)", r.typeNotes]] : []), ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
+              {([["From project", r.projectName || "—"], ["To project", toProj(r) || "—"], ...(r.typeNotes ? [["Reason (Other)", r.typeNotes]] : []), ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
                 ["Fully approved", formatDateTime(r.fullyApprovedAt, "—")]] as [string, string][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="col-span-2 break-words">{v}</dd></div>)}
             </dl>
             <div className="mt-3 space-y-1">
@@ -1299,9 +1323,9 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
                 </label>
               )}
             </div>
-            {canWithdraw && <button disabled={busy} onClick={() => { if (confirm(`Withdraw ${r.requestNo}? It will no longer go for approval.`)) void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/withdraw`)).data, "Request withdrawn"); }}
-              className="mt-3 px-3 py-1.5 text-xs rounded-lg border border-gray-300 text-gray-700">Withdraw request</button>}
-            {me.admin && <button disabled={busy} onClick={() => void deleteRequest()} className="mt-3 ml-2 px-3 py-2 sm:py-1.5 text-xs rounded-lg border border-red-400 text-red-700 disabled:opacity-50">🗑 Delete request</button>}
+            {canCancel && <button disabled={busy} onClick={cancelRequest}
+              className="mt-3 px-3 py-2 sm:py-1.5 text-xs rounded-lg border border-red-400 text-red-700 disabled:opacity-50">🚫 Cancel request</button>}
+            {!isCancelled(r) && r.payments.length > 0 && me.admin && <p className="mt-3 text-xs text-gray-500">Payments are recorded on this request, so it can't be cancelled.</p>}
           </div>
           <div>
             <h3 className="font-semibold mb-1">History</h3>
@@ -1310,7 +1334,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onDeleted, onError }: {
                 <li key={i}><span className="text-xs text-gray-500">{formatDateTime(e.at)}{e.by ? ` · ${e.by}` : ""}</span><div className={`break-words ${e.kind === "COMMENT" ? "italic" : ""}`}>{e.kind === "COMMENT" ? `💬 ${e.text}` : e.text}</div></li>
               ))}
             </ol>
-            {r.status !== "WITHDRAWN" && (
+            {!isCancelled(r) && (
               <div className="flex gap-2 mt-2">
                 <input value={comment} onChange={(e) => setComment(e.target.value)} maxLength={1000} placeholder={r.status === "QUERY" && isRequester ? "Reply to the question…" : "Add a comment…"} className={`${inp} flex-1 min-w-0 sm:py-1.5`} />
                 <button disabled={busy || !comment.trim()} onClick={() => void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/comment`, { text: comment })).data, "Comment added")}

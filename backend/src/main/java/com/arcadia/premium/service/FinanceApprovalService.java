@@ -48,7 +48,9 @@ public class FinanceApprovalService {
     private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter DMY_HM = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     public static final String PARTNER = "PARTNER", ACCOUNTS = "ACCOUNTS";
-    public static final String PENDING = "PENDING", APPROVED = "APPROVED", REJECTED = "REJECTED", QUERY = "QUERY", WITHDRAWN = "WITHDRAWN";
+    public static final String PENDING = "PENDING", APPROVED = "APPROVED", REJECTED = "REJECTED", QUERY = "QUERY", WITHDRAWN = "WITHDRAWN", CANCELLED = "CANCELLED";
+    /** Cancelled requests (and the older "withdrawn" ones) stay on record but are left out of every total */
+    public static boolean isCancelled(FinanceRequest r) { return CANCELLED.equals(r.getStatus()) || WITHDRAWN.equals(r.getStatus()); }
     /** First-run contents of the Type list; after that it's managed on the page (🏷 Types). "Other" is always last. */
     private static final List<String> DEFAULT_TYPES = List.of("Vendor payment", "Contractor bill", "Advance", "Salary / wages",
             "Petty cash / site expense", "Refund to customer", "Office Expenses", "Partner Expenses / Withdrawal",
@@ -218,6 +220,9 @@ public class FinanceApprovalService {
         d.put("id", r.getId());
         d.put("requestNo", r.getRequestNo());
         d.put("projectName", r.getProjectName());
+        d.put("toProjectName", r.getToProjectName());
+        d.put("cancelReason", r.getCancelReason());
+        d.put("cancelledByName", r.getCancelledByName());
         d.put("type", r.getType());
         d.put("typeNotes", r.getTypeNotes());
         d.put("paidTo", r.getPaidTo());
@@ -425,6 +430,9 @@ public class FinanceApprovalService {
         if (mode != null && !MODES.contains(mode)) throw new IllegalArgumentException("Unknown payment mode");
         String project = str(b.get("projectName"));
         if (project != null && project.length() > 120) throw new IllegalArgumentException("Project name is too long");
+        String toProject = str(b.get("toProjectName"));
+        if (toProject == null) throw new IllegalArgumentException("Choose the project the money is spent on (To project)");
+        if (toProject.length() > 120) throw new IllegalArgumentException("To project name is too long");
         r.setType(type);
         r.setTypeNotes(typeNotes);
         r.setPaidTo(paidTo);
@@ -432,25 +440,42 @@ public class FinanceApprovalService {
         r.setPurpose(purpose);
         r.setPaymentMode(mode);
         r.setProjectName(project);
+        r.setToProjectName(toProject);
         r.setUrgent(Boolean.TRUE.equals(b.get("urgent")));
         String nb = str(b.get("neededBy"));
         try { r.setNeededBy(nb == null ? null : LocalDate.parse(nb)); }
         catch (Exception e) { throw new IllegalArgumentException("Needed-by date is not valid"); }
     }
 
-    /** The requester (or admin) can take a request back while no partner has acted on it and nothing is paid */
+    /**
+     * Requests are never deleted. Instead they are cancelled, with a reason, and stay on record (left out of all
+     * totals). The admin can cancel any request; the requester can cancel their own while no partner has acted on it.
+     * A request with payments recorded against it can't be cancelled, so paid money never drops out of the reports.
+     */
     @Transactional
-    public Map<String, Object> withdraw(Long id, Authentication auth) {
+    public Map<String, Object> cancel(Long id, String reason, Authentication auth) {
         FinanceRequest r = visible(id, auth);
-        if (!isAdmin(auth) && !r.getRaisedByEmail().equalsIgnoreCase(auth.getName())) throw new IllegalArgumentException("Only the person who raised it can withdraw it");
-        if (!PENDING.equals(r.getStatus())) throw new IllegalArgumentException("Only a pending request can be withdrawn");
-        if (approvals.findByRequestIdOrderByIdAsc(id).stream().anyMatch(a -> !PENDING.equals(a.getDecision())))
-            throw new IllegalArgumentException("A partner has already acted on this request, so it can't be withdrawn");
-        if (!payments.findByRequestIdOrderByPaidOnAscIdAsc(id).isEmpty()) throw new IllegalArgumentException("Money has been paid against this request, so it can't be withdrawn");
-        r.setStatus(WITHDRAWN);
+        boolean admin = isAdmin(auth);
+        if (!admin && !r.getRaisedByEmail().equalsIgnoreCase(auth.getName())) throw new IllegalArgumentException("Only the person who raised it (or the admin) can cancel it");
+        if (isCancelled(r)) throw new IllegalArgumentException(r.getRequestNo() + " is already cancelled");
+        reason = reason == null ? "" : reason.trim();
+        if (reason.isEmpty()) throw new IllegalArgumentException("Please give a reason for cancelling");
+        if (reason.length() > 1000) throw new IllegalArgumentException("Reason is too long");
+        if (!admin) {
+            if (!PENDING.equals(r.getStatus())) throw new IllegalArgumentException("Only a pending request can be cancelled. Ask the admin.");
+            if (approvals.findByRequestIdOrderByIdAsc(id).stream().anyMatch(a -> !PENDING.equals(a.getDecision())))
+                throw new IllegalArgumentException("A partner has already acted on this request. Ask the admin to cancel it.");
+        }
+        if (!payments.findByRequestIdOrderByPaidOnAscIdAsc(id).isEmpty())
+            throw new IllegalArgumentException("Money has been paid against " + r.getRequestNo() + ", so it can't be cancelled");
+        String by = displayNameOf(auth);
+        r.setStatus(CANCELLED);
         r.setClosedAt(LocalDateTime.now(IST));
+        r.setCancelReason(reason);
+        r.setCancelledByName(by);
         requests.save(r);
-        event(id, displayNameOf(auth), "WITHDRAWN", "Withdrawn");
+        event(id, by, "CANCELLED", "Cancelled: " + reason);
+        log.info("Finance request {} ({} to {}) cancelled by {}", r.getRequestNo(), inr(r.getAmount()), r.getPaidTo(), auth.getName());
         return get(id, auth);
     }
 
@@ -466,7 +491,7 @@ public class FinanceApprovalService {
         if (!APPROVED.equals(decision) && remarks == null) throw new IllegalArgumentException(REJECTED.equals(decision) ? "Please give a reason for rejecting" : "Please type your question");
         FinanceRequest r = requests.findById(id).orElseThrow(() -> new NoSuchElementException("Request not found"));
         if (REJECTED.equals(r.getStatus())) throw new IllegalArgumentException(r.getRequestNo() + " is already rejected");
-        if (WITHDRAWN.equals(r.getStatus())) throw new IllegalArgumentException(r.getRequestNo() + " was withdrawn");
+        if (isCancelled(r)) throw new IllegalArgumentException(r.getRequestNo() + " was cancelled");
         List<FinanceApproval> all = approvals.findByRequestIdOrderByIdAsc(id);
         FinanceApproval mine = all.stream().filter(a -> a.getPartnerUserId().equals(me.getUserId())).findFirst()
                 .orElseThrow(() -> new IllegalArgumentException("You are not an approver on " + r.getRequestNo()));
@@ -530,7 +555,7 @@ public class FinanceApprovalService {
         if (!canPay(auth)) throw new IllegalArgumentException("Only the accounts team can record payments");
         FinanceRequest r = requests.findById(id).orElseThrow(() -> new NoSuchElementException("Request not found"));
         if (REJECTED.equals(r.getStatus())) throw new IllegalArgumentException(r.getRequestNo() + " was rejected by a partner. Do not pay.");
-        if (WITHDRAWN.equals(r.getStatus())) throw new IllegalArgumentException(r.getRequestNo() + " was withdrawn");
+        if (isCancelled(r)) throw new IllegalArgumentException(r.getRequestNo() + " was cancelled");
         BigDecimal amt = money(b.get("amount"));
         if (amt == null || amt.signum() <= 0) throw new IllegalArgumentException("Enter the amount paid");
         BigDecimal paid = payments.findByRequestIdOrderByPaidOnAscIdAsc(id).stream().map(FinancePayment::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -584,48 +609,6 @@ public class FinanceApprovalService {
         return get(id, auth);
     }
 
-    // ---------------------------------------------------------------- deleting (admin)
-
-    /** Admin: remove requests for good (e.g. test entries) with their approvals, payments, history and attached file */
-    @Transactional
-    public Map<String, Object> deleteRequests(List<Long> ids, Authentication auth) {
-        if (!isAdmin(auth)) throw new IllegalArgumentException("Only the admin can delete requests");
-        List<String> deleted = new ArrayList<>();
-        List<String> files = new ArrayList<>();
-        for (Long id : new LinkedHashSet<>(ids)) {
-            FinanceRequest r = requests.findById(id).orElse(null);
-            if (r == null) continue;
-            events.deleteAll(events.findByRequestIdOrderByEventAtAscIdAsc(id));
-            payments.deleteAll(payments.findByRequestIdOrderByPaidOnAscIdAsc(id));
-            approvals.deleteAll(approvals.findByRequestIdOrderByIdAsc(id));
-            if (r.getAttachmentFile() != null) files.add(r.getAttachmentFile());
-            requests.delete(r);
-            deleted.add(r.getRequestNo());
-            log.info("Finance request {} ({} to {}) deleted by {}", r.getRequestNo(), inr(r.getAmount()), r.getPaidTo(), auth.getName());
-        }
-        // Files go only once the database change has gone through
-        afterCommitNow(() -> {
-            for (String f : files) {
-                try {
-                    Path p = root().resolve(f).normalize();
-                    if (p.startsWith(root())) Files.deleteIfExists(p);
-                } catch (IOException e) { log.warn("Could not delete finance file {}: {}", f, e.getMessage()); }
-            }
-        });
-        return Map.of("deleted", deleted);
-    }
-
-    private void afterCommitNow(Runnable r) {
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override public void afterCommit() { r.run(); }
-                    });
-        } else {
-            r.run();
-        }
-    }
-
     // ---------------------------------------------------------------- attachment
 
     private Path root() throws IOException {
@@ -638,6 +621,7 @@ public class FinanceApprovalService {
     public Map<String, Object> attach(Long id, MultipartFile file, Authentication auth) throws IOException {
         FinanceRequest r = visible(id, auth);
         if (!seesAll(auth) && !r.getRaisedByEmail().equalsIgnoreCase(auth.getName())) throw new IllegalArgumentException("Not allowed");
+        if (isCancelled(r)) throw new IllegalArgumentException(r.getRequestNo() + " was cancelled");
         if (file == null || file.isEmpty()) throw new IllegalArgumentException("Choose a file");
         if (file.getSize() > MAX_FILE_BYTES) throw new IllegalArgumentException("File is too large (max 15 MB)");
         String original = Optional.ofNullable(file.getOriginalFilename()).orElse("file");
@@ -784,7 +768,8 @@ public class FinanceApprovalService {
                 + row("Request", "<b>" + esc(r.getRequestNo()) + "</b>" + (Boolean.TRUE.equals(r.getUrgent()) ? " <span style='color:#b91c1c'>(Urgent)</span>" : ""))
                 + row("Paid to", esc(r.getPaidTo())) + row("Amount", "<b>" + inr(r.getAmount()) + "</b>")
                 + row("Type", esc(r.getType()) + (r.getTypeNotes() == null ? "" : " – " + esc(r.getTypeNotes()))) + row("Purpose", esc(r.getPurpose()))
-                + (r.getProjectName() == null ? "" : row("Project", esc(r.getProjectName())))
+                + (r.getProjectName() == null ? "" : row("From project", esc(r.getProjectName())))
+                + (r.getToProjectName() == null ? "" : row("To project", "<b>" + esc(r.getToProjectName()) + "</b>"))
                 + row("Raised by", esc(r.getRaisedByName()) + " on " + r.getRaisedAt().format(DMY_HM)) + "</table>";
     }
 
@@ -824,7 +809,8 @@ public class FinanceApprovalService {
                 + "Amount: *" + inr(r.getAmount()) + "*\n"
                 + "Paid to: " + r.getPaidTo() + "\n"
                 + "Type: " + r.getType() + (r.getTypeNotes() == null ? "" : " – " + r.getTypeNotes()) + "\n"
-                + (r.getProjectName() == null ? "" : "Project: " + r.getProjectName() + "\n")
+                + (r.getProjectName() == null ? "" : "From project: " + r.getProjectName() + "\n")
+                + (r.getToProjectName() == null ? "" : "To project: *" + r.getToProjectName() + "*\n")
                 + "Purpose: " + r.getPurpose() + "\n"
                 + "Raised by: " + r.getRaisedByName() + " on " + r.getRaisedAt().format(DMY_HM) + "\n\n"
                 + "Open and approve: " + pageUrl();
