@@ -31,11 +31,14 @@ public class EstimationService {
 
     // ───── TAB OPERATIONS ─────
 
+    // Read-only transaction: each tab's rows load lazily, and production runs with open-in-view off.
+    @Transactional(readOnly = true)
     public List<EstimationTabDTO> getTabsByProject(Long projectId) {
         return tabRepo.findByProjectIdOrderBySortOrderAsc(projectId)
                 .stream().map(this::toTabDTO).collect(Collectors.toList());
     }
 
+    @Transactional(readOnly = true)
     public EstimationTabDTO getTab(Long tabId) {
         EstimationTab tab = tabRepo.findById(tabId)
                 .orElseThrow(() -> new RuntimeException("Tab not found: " + tabId));
