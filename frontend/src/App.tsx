@@ -3,6 +3,7 @@ import { authService } from "./services/authService";
 import { ProjectProvider } from "./contexts/ProjectContext";
 import Layout from "./components/Layout";
 import LoginPage from "./pages/LoginPage";
+import Villa3DViewerPage from "./pages/Villa3DViewerPage";
 import DashboardPage from "./pages/DashboardPage";
 import UsersPage from "./pages/UsersPage";
 import AddUserPage from "./pages/AddUserPage";
@@ -153,6 +154,7 @@ export default function App() {
         <Route path="activities/redfern-showcase" element={<StaticShowcasePage key="redfern" slug="redfern" name="Praneeth Redfern Square" color="#5A1717" />} />
         <Route path="activities/aalaya-showcase" element={<StaticShowcasePage key="aalaya" slug="aalaya-arvindham" name="Aalaya Arvindham" color="#17252F" />} />
         <Route path="activities/showcase-visitors" element={<ShowcaseVisitorsPage />} />
+        <Route path="activities/villa-3d" element={<Villa3DViewerPage />} />
         <Route path="admin/approval-chains" element={<ApprovalChainAdminPage />} />
         <Route path="admin/projects" element={<ProjectManagementPage />} />
         <Route path="admin/capitol-fund" element={<CapitolFundPage />} />

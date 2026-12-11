@@ -67,6 +67,7 @@ const PAGE_SECTIONS: PageSection[] = [
       { key: "PETROL_EXPENSES", label: "Petrol Expenses", path: "/activities/expenses/petrol" },
       { key: "LAND_CONVERTER", label: "Land Converter", path: "/activities/land-converter" },
       { key: "GROUND_LEVEL_WORK", label: "Ground Level Work", path: "/activities/ground-level-work" },
+      { key: "VILLA_3D", label: "Villa 3D Viewer", path: "/activities/villa-3d" },
       { key: "PAY_SLIPS", label: "Pay Slips", path: "/activities/pay-slips" },
       { key: "TODO_TASKS", label: "Todo Tasks", path: "/activities/todo-tasks" },
       { key: "VIETNAM_TRIP", label: "Vietnam Trip Expenses", path: "/activities/vietnam-trip" },

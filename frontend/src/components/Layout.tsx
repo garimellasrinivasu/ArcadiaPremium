@@ -43,6 +43,7 @@ const menuSections: MenuSection[] = [
       { label: "Finance Spent", path: "/activities/finance-spent", pageKey: "FINANCE_SPENT" },
       { label: "Expenses Summary", path: "/activities/expenses", pageKey: "EXPENSES_SUMMARY" },
       { label: "Master Plan", path: "/activities/master-plan", pageKey: "MASTER_PLAN" },
+      { label: "Villa 3D Viewer", path: "/activities/villa-3d", pageKey: "VILLA_3D" },
       { label: "Work Execution Updates", path: "/activities/work-execution", pageKey: "WORK_EXECUTION" },
       { label: "Project Updates to Customers", path: "/activities/project-updates", pageKey: "PROJECT_UPDATES" },
       { label: "Site Attendance", path: "/activities/site-attendance", pageKey: "SITE_ATTENDANCE" },
