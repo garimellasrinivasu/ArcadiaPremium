@@ -77,6 +77,32 @@ function settle(balances: { name: string; balance: number }[]): Transfer[] {
   return out;
 }
 
+// Skipped friends' balances are shared by everyone else except these
+const NEVER_TAKES_SKIPPED = ["MD Sir"];
+// Skipped in the settlement unless unticked in the Settlement window
+const DEFAULT_SKIPPED = ["Narsireddy"];
+
+/** Settles skipped friends to zero and shares what they owe (or are owed) equally among the rest, MD Sir excluded. In paise. */
+function waive(balances: { name: string; paid: number; share: number; balance: number }[], skipped: string[]) {
+  const takers = balances.filter((b) => !skipped.includes(b.name) && !NEVER_TAKES_SKIPPED.includes(b.name)).map((b) => b.name);
+  const bal: Record<string, number> = {};
+  balances.forEach((b) => { bal[b.name] = Math.round(b.balance * 100); });
+  const moved: { name: string; amount: number; each: number; people: number }[] = [];
+  if (takers.length) {
+    for (const name of skipped) {
+      const amt = bal[name];
+      if (amt === undefined || amt === 0) continue;
+      const sign = amt < 0 ? -1 : 1, abs = Math.abs(amt);
+      const each = Math.floor(abs / takers.length);
+      let left = abs - each * takers.length;
+      takers.forEach((t) => { bal[t] += sign * (each + (left > 0 ? 1 : 0)); if (left > 0) left--; });
+      bal[name] = 0;
+      moved.push({ name, amount: amt / 100, each: abs / takers.length / 100, people: takers.length });
+    }
+  }
+  return { balances: balances.map((b) => ({ ...b, balance: bal[b.name] / 100 })), moved };
+}
+
 export default function VietnamTripExpensesPage() {
   const [friends, setFriends] = useState<string[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -88,6 +114,7 @@ export default function VietnamTripExpensesPage() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [showSettlement, setShowSettlement] = useState(false);
+  const [skipped, setSkipped] = useState<string[]>(DEFAULT_SKIPPED);
   const [filter, setFilter] = useState("");
 
   const flash = (m: string) => { setToast(m); setTimeout(() => setToast(""), 3000); };
@@ -110,7 +137,10 @@ export default function VietnamTripExpensesPage() {
   useEffect(() => { void load(); }, [load]);
 
   const balances = useMemo(() => balancesOf(friends, expenses), [friends, expenses]);
-  const transfers = useMemo(() => settle(balances), [balances]);
+  const waived = useMemo(() => waive(balances, skipped.filter((n) => friends.includes(n))), [balances, skipped, friends]);
+  const transfers = useMemo(() => settle(waived.balances), [waived]);
+  const skipNote = (m: { name: string; amount: number; each: number; people: number }) =>
+    `${m.name} skipped: ${m.amount < 0 ? "owes" : "is owed"} ${inr(Math.abs(m.amount))}, shared by ${m.people} friends (${inr(m.each)} each, MD Sir excluded)`;
   const total = expenses.reduce((s, e) => s + e.amountInr, 0);
   const shown = filter ? expenses.filter((e) => e.paidBy === filter || split(e.sharedWith).includes(filter)) : expenses;
 
@@ -180,12 +210,13 @@ export default function VietnamTripExpensesPage() {
       "",
       "*Who pays whom*",
       ...(transfers.length ? transfers.map((t, i) => `${i + 1}. ${t.from} → ${t.to}: ${inr(t.amount)}`) : ["Everyone is settled 🎉"]),
+      ...(waived.moved.length ? ["", ...waived.moved.map((m) => "_" + skipNote(m) + "_")] : []),
       "",
       "*Paid / Share / Balance*",
-      ...balances.map((b) => `${b.name}: paid ${inr(b.paid)}, share ${inr(b.share)}, ${b.balance >= 0.5 ? "gets " + inr(b.balance) : b.balance <= -0.5 ? "pays " + inr(-b.balance) : "settled"}`),
+      ...waived.balances.map((b) => `${b.name}: paid ${inr(b.paid)}, share ${inr(b.share)}, ${b.balance >= 0.5 ? "gets " + inr(b.balance) : b.balance <= -0.5 ? "pays " + inr(-b.balance) : "settled"}`),
     ];
     return lines.join("\n");
-  }, [transfers, balances, total, expenses.length]);
+  }, [transfers, waived, total, expenses.length]);
 
   const [exporting, setExporting] = useState(false);
   const exportExcel = async () => {
@@ -210,6 +241,7 @@ export default function VietnamTripExpensesPage() {
         ["Who pays whom"],
         ["#", "From", "To", "Amount (₹)"],
         ...(transfers.length ? transfers.map((t, i) => [i + 1, t.from, t.to, t.amount]) : [["", "Everyone is settled", "", ""]]),
+        ...waived.moved.map((m) => [skipNote(m)]),
         [],
         ["Per person"],
         ["Friend", "Paid (₹)", "Share (₹)", "Balance (₹)", "Status"],
@@ -473,6 +505,21 @@ export default function VietnamTripExpensesPage() {
           <div className="bg-white w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl max-h-[92vh] overflow-y-auto p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center"><h2 className="text-lg font-bold text-gray-800 mr-auto">⚖️ Settlement</h2>
               <button onClick={() => setShowSettlement(false)} className="text-2xl leading-none text-gray-400">&times;</button></div>
+            <div className="text-xs text-gray-600">
+              <div className="mb-1">Skip in settlement (their amount is shared by the others, MD Sir excluded):</div>
+              <div className="flex flex-wrap gap-1.5">
+                {friends.filter((f) => !NEVER_TAKES_SKIPPED.includes(f)).map((f) => {
+                  const on = skipped.includes(f);
+                  return (
+                    <button key={f} type="button" onClick={() => setSkipped(on ? skipped.filter((x) => x !== f) : [...skipped, f])}
+                      className={`px-2.5 py-1 rounded-full border ${on ? "bg-amber-100 border-amber-400 text-amber-800" : "border-gray-300 text-gray-600"}`}>
+                      {on ? "✓ " : ""}{f}
+                    </button>
+                  );
+                })}
+              </div>
+              {waived.moved.map((m) => <div key={m.name} className="mt-1.5 text-amber-700">{skipNote(m)}</div>)}
+            </div>
             <p className="text-xs text-gray-500">Total spent {inr(total)}. The fewest transfers that make everyone even:</p>
             {transfers.length ? (
               <ol className="space-y-2">
