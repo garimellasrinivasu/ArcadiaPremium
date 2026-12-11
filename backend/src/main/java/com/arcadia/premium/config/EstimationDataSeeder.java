@@ -5,6 +5,7 @@ import com.arcadia.premium.model.EstimationTab;
 import com.arcadia.premium.model.Project;
 import com.arcadia.premium.repository.EstimationTabRepository;
 import com.arcadia.premium.repository.ProjectRepository;
+import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
@@ -27,17 +28,30 @@ public class EstimationDataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        // Seed for "Praneeth Arcadia Premium" if no estimation data exists
-        projectRepo.findAll().stream()
-            .filter(p -> p.getName().contains("Arcadia Premium"))
-            .findFirst()
-            .ifPresent(project -> {
-                if (tabRepo.findByProjectIdOrderBySortOrderAsc(project.getId()).isEmpty()) {
-                    log.info("Seeding estimation data for project: {}", project.getName());
-                    seedArcadiaPremiumEstimation(project);
-                    log.info("Estimation data seeded successfully.");
-                }
-            });
+        // Seed every "Praneeth Arcadia Premium" project that has no estimation tabs yet.
+        // Exact (case-insensitive) name first; fall back to any name containing "arcadia premium".
+        List<Project> all = projectRepo.findAll();
+        List<Project> targets = all.stream()
+            .filter(p -> p.getName() != null && p.getName().trim().equalsIgnoreCase("Praneeth Arcadia Premium"))
+            .toList();
+        if (targets.isEmpty()) {
+            targets = all.stream()
+                .filter(p -> p.getName() != null && p.getName().toLowerCase().contains("arcadia premium"))
+                .toList();
+        }
+        if (targets.isEmpty()) {
+            log.warn("Estimation seeder: no Arcadia Premium project found; nothing seeded.");
+            return;
+        }
+        for (Project project : targets) {
+            if (tabRepo.findByProjectIdOrderBySortOrderAsc(project.getId()).isEmpty()) {
+                log.info("Seeding estimation data for project: {} (id {})", project.getName(), project.getId());
+                seedArcadiaPremiumEstimation(project);
+                log.info("Estimation data seeded successfully.");
+            } else {
+                log.info("Estimation seeder: project {} (id {}) already has tabs; skipped.", project.getName(), project.getId());
+            }
+        }
     }
 
     private void seedArcadiaPremiumEstimation(Project project) {
