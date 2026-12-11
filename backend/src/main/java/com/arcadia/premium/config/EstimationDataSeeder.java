@@ -28,7 +28,7 @@ public class EstimationDataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        // Seed every "Praneeth Arcadia Premium" project that has no estimation tabs yet.
+        // Give every "Praneeth Arcadia Premium" project the standard estimation tabs it is missing.
         // Exact (case-insensitive) name first; fall back to any name containing "arcadia premium".
         List<Project> all = projectRepo.findAll();
         List<Project> targets = all.stream()
@@ -44,29 +44,28 @@ public class EstimationDataSeeder implements CommandLineRunner {
             return;
         }
         for (Project project : targets) {
-            if (tabRepo.findByProjectIdOrderBySortOrderAsc(project.getId()).isEmpty()) {
-                log.info("Seeding estimation data for project: {} (id {})", project.getName(), project.getId());
-                seedArcadiaPremiumEstimation(project);
-                log.info("Estimation data seeded successfully.");
-            } else {
-                log.info("Estimation seeder: project {} (id {}) already has tabs; skipped.", project.getName(), project.getId());
+            // Add each standard tab that the project does not have yet (matched by name);
+            // tabs already there, including ones users added, are kept as they are.
+            java.util.Set<String> have = new java.util.HashSet<>();
+            for (EstimationTab t : tabRepo.findByProjectIdOrderBySortOrderAsc(project.getId())) {
+                if (t.getName() != null) have.add(t.getName().trim().toLowerCase());
             }
+            java.util.Map<String, Runnable> standard = new java.util.LinkedHashMap<>();
+            standard.put("Cover", () -> seedCoverTab(project));
+            standard.put("Assumptions", () -> seedAssumptionsTab(project));
+            standard.put("Civil & Structure", () -> seedCivilTab(project));
+            standard.put("External Development", () -> seedExternalDevTab(project));
+            standard.put("Approvals & Legal", () -> seedApprovalsTab(project));
+            standard.put("Grand Summary", () -> seedGrandSummaryTab(project));
+            int added = 0;
+            for (var e : standard.entrySet()) {
+                if (!have.contains(e.getKey().toLowerCase())) {
+                    e.getValue().run();
+                    added++;
+                }
+            }
+            log.info("Estimation seeder: project {} (id {}) - added {} missing standard tab(s).", project.getName(), project.getId(), added);
         }
-    }
-
-    private void seedArcadiaPremiumEstimation(Project project) {
-        // ── Tab 1: Cover ──
-        seedCoverTab(project);
-        // ── Tab 2: Assumptions ──
-        seedAssumptionsTab(project);
-        // ── Tab 3: Civil & Structure ──
-        seedCivilTab(project);
-        // ── Tab 4: External Development ──
-        seedExternalDevTab(project);
-        // ── Tab 5: Approvals & Legal ──
-        seedApprovalsTab(project);
-        // ── Tab 6: Grand Summary ──
-        seedGrandSummaryTab(project);
     }
 
     private void seedCoverTab(Project project) {
