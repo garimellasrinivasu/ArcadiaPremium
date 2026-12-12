@@ -1467,7 +1467,7 @@ function MembersSetup({ me, onSaved, onError }: { me: Me; onSaved: () => Promise
   );
 }
 
-/** Desktop table box sized to the screen, with its own vertical and horizontal scroll bars always visible. */
+/** Desktop table box that ends at the bottom of the screen, with its own vertical and horizontal scroll bars always visible. */
 function FitTable({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState<number>();
@@ -1475,13 +1475,17 @@ function FitTable({ children }: { children: ReactNode }) {
     const fit = () => {
       const el = ref.current; if (!el) return;
       const top = el.getBoundingClientRect().top + window.scrollY;      // where it sits with the page at the top
-      const room = window.innerHeight - top - 16;
-      // enough room below the filters: fill it; otherwise one screen tall (scroll the page once to bring it fully into view)
-      setH(Math.max(320, room >= 420 ? room : window.innerHeight - 24));
+      // whatever sits below the box (page padding, footer) so the page itself does not need to scroll
+      const below = Math.max(0, document.documentElement.scrollHeight - (top + el.offsetHeight));
+      // the box ends at the bottom of the screen: its horizontal scroll bar is always in view, only the table scrolls
+      const next = Math.max(240, Math.round(window.innerHeight - top - Math.min(below, 48) - 8));
+      setH((h0) => (h0 === next ? h0 : next));
     };
     fit();
     window.addEventListener("resize", fit);
-    return () => window.removeEventListener("resize", fit);
+    const ro = new ResizeObserver(fit);           // banners / filters above the table can change height after loading
+    ro.observe(document.body);
+    return () => { window.removeEventListener("resize", fit); ro.disconnect(); };
   }, []);
   return (
     <div ref={ref} style={{ maxHeight: h }} className="hidden md:block bg-white rounded-xl shadow-sm overflow-auto always-scroll">
