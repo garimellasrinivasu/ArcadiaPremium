@@ -109,11 +109,11 @@ export function buildDeck(all: Req[], partners: Member[], from: string, to: stri
   // 4. Where requests stand
   const statusBars: Bar[] = (["APPROVED", "PENDING", "QUERY", "REJECTED"] as const).map((s) => {
     const rs = live.filter((r) => r.status === s);
-    return { label: STATUS[s], value: rs.length, display: `${rs.length}  ·  ${lakh(sum(rs))}`, tone: (s === "APPROVED" ? "green" : s === "REJECTED" ? "red" : "amber") as Tone };
+    return { label: `${STATUS[s]} (${rs.length})`, value: rs.length, display: lakh(sum(rs)), tone: (s === "APPROVED" ? "green" : s === "REJECTED" ? "red" : "amber") as Tone };
   }).filter((b) => b.value > 0);
   const withBars: Bar[] = partners.map((p) => {
     const rs = open.filter((r) => r.approvals.some((a) => a.partnerUserId === p.userId && (a.decision === "PENDING" || a.decision === "QUERY")));
-    return { label: p.displayName, value: rs.length, display: `${rs.length}  ·  ${lakh(sum(rs))}`, tone: "amber" as Tone };
+    return { label: `${p.displayName} (${rs.length})`, value: rs.length, display: lakh(sum(rs)), tone: "amber" as Tone };
   });
   slides.push({
     title: "Where the requests stand", subtitle: "Status of requests raised in the period, and whose approval the open ones wait for",
@@ -127,7 +127,7 @@ export function buildDeck(all: Req[], partners: Member[], from: string, to: stri
   const groups: Bar[] = Array.from({ length: N + 1 }, (_, i) => N - i).map((n) => {
     const g = pays.filter(({ p }) => p.approvalsAtPayment === n);
     const amt = g.reduce((s, { p }) => s + p.amount, 0);
-    return { label: n === N ? `All ${N} approvals` : `${n} of ${N} approvals`, value: amt, display: `${lakh(amt)}  ·  ${plural(g.length, "payment")}`,
+    return { label: `${n === N ? `All ${N} approvals` : `${n} of ${N} approvals`} (${g.length})`, value: amt, display: lakh(amt),
       tone: (n === N ? "green" : n === N - 1 ? "amber" : "red") as Tone };
   });
   const early = pays.filter(({ p }) => p.approvalsAtPayment < p.partnersAtPayment);
@@ -151,11 +151,11 @@ export function buildDeck(all: Req[], partners: Member[], from: string, to: stri
   // 6. Spend by type
   const types = [...new Set(live.map((r) => r.type))].map((t) => {
     const rs = live.filter((r) => r.type === t);
-    return { label: t, value: sum(rs), display: `${lakh(sum(rs))}  ·  ${rs.length}`, tone: "blue" as Tone };
+    return { label: `${t} (${rs.length})`, value: sum(rs), display: lakh(sum(rs)), tone: "blue" as Tone };
   }).sort((a, b) => b.value - a.value).slice(0, 10);
   const projects = [...new Set(live.map((r) => r.projectName || "No project"))].map((p) => {
     const rs = live.filter((r) => (r.projectName || "No project") === p);
-    return { label: p, value: sum(rs), display: `${lakh(sum(rs))}  ·  ${rs.length}`, tone: "indigo" as Tone };
+    return { label: `${p} (${rs.length})`, value: sum(rs), display: lakh(sum(rs)), tone: "indigo" as Tone };
   }).sort((a, b) => b.value - a.value).slice(0, 6);
   slides.push({
     title: "Where the money goes", subtitle: "Amount requested in the period (amount · number of requests)",

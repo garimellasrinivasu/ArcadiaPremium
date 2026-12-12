@@ -296,7 +296,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
         {tile("Raised", inPeriod.length, inr(sum(inPeriod)))}
         {tile(`Fully approved (${total}/${total})`, approved.length, inr(sum(approved)), "text-green-700")}
         {tile("Pending approval (now)", pending.length, `${inr(sum(pending))}${old.length ? ` · ${old.length} older than 3 days` : ""}`, "text-amber-600", "ring-2 ring-amber-300")}
-        {tile("Rejected · do not pay", rejected.length, `${inr(sum(rejected))} · ${rejPaid.length} paid`, "text-red-600")}
+        {tile("Rejected · do not pay", rejected.length, `${inr(sum(rejected))} (${rejPaid.length} paid)`, "text-red-600")}
         {tile("Paid", new Set(pays.map(({ r }) => r.id)).size, inr(pays.reduce((s, { p }) => s + p.amount, 0)), "text-blue-700")}
         {tile(`Paid before ${total}/${total} approval`, early.length, `${inr(early.reduce((s, { p }) => s + p.amount, 0))}${nowFull ? ` · ${nowFull} now fully approved` : ""}`, "text-red-600", early.length ? "ring-2 ring-red-200" : "")}
         {tile("Cancelled", cancelled.length, `${inr(sum(cancelled))} · not counted`, "text-gray-500")}
@@ -309,11 +309,11 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
           <div className="space-y-3 text-sm">
             {groups.map((g) => (
               <div key={g.n}>
-                <div className="flex justify-between"><span className={`${chip} ${nChip(g.n, total)}`}>{g.n === 0 ? "0 approvals" : `${g.n} of ${total} approvals`}</span><b>{g.count} · {lakh(g.amt)}</b></div>
+                <div className="flex justify-between"><span className={`${chip} ${nChip(g.n, total)}`}>{g.n === 0 ? "0 approvals" : `${g.n} of ${total} approvals`} ({g.count})</span><b>{lakh(g.amt)}</b></div>
                 <div className="h-2 bg-gray-100 rounded mt-1"><div className={`h-2 rounded ${g.n >= total ? "bg-green-600" : g.n === total - 1 ? "bg-amber-400" : g.n > 0 ? "bg-orange-400" : "bg-red-500"}`} style={{ width: `${(g.count / maxG) * 100}%` }} /></div>
               </div>
             ))}
-            <div className="flex justify-between border-t pt-2"><span className={`${chip} bg-gray-800 text-white`}>Rejected but paid</span><b className={rejPaid.length ? "text-red-600" : "text-green-700"}>{rejPaid.length}{rejPaid.length ? " · " + lakh(rejPaid.reduce((s, { p }) => s + p.amount, 0)) : " ✓"}</b></div>
+            <div className="flex justify-between border-t pt-2"><span className={`${chip} bg-gray-800 text-white`}>Rejected but paid ({rejPaid.length})</span><b className={rejPaid.length ? "text-red-600" : "text-green-700"}>{rejPaid.length ? lakh(rejPaid.reduce((s, { p }) => s + p.amount, 0)) : "✓"}</b></div>
           </div>
           <p className="text-xs text-gray-500 mt-3">Counts the approvals in place on the day the money was paid. Payments in the selected period.</p>
         </div>
@@ -321,7 +321,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
           <h3 className="font-semibold mb-3">Pending with whom (now)</h3>
           <div className="space-y-3 text-sm">
             {byPartner.map((b) => (
-              <div key={b.name}><div className="flex justify-between"><span>{b.name}</span><b>{b.count} · {lakh(b.amt)}</b></div>
+              <div key={b.name}><div className="flex justify-between"><span>{b.name} ({b.count})</span><b>{lakh(b.amt)}</b></div>
                 <div className="h-2 bg-gray-100 rounded"><div className="h-2 bg-amber-400 rounded" style={{ width: `${(b.count / maxP) * 100}%` }} /></div></div>
             ))}
           </div>
@@ -996,7 +996,7 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
   };
 
   const box = (label: string, n: number, amt: number, prevN: number) => (
-    <div className="bg-gray-50 rounded-lg p-3"><div className="text-xs text-gray-500">{label}</div><b className="text-lg">{n}</b> · {lakh(amt)}{change(n, prevN)}</div>
+    <div className="bg-gray-50 rounded-lg p-3"><div className="text-xs text-gray-500">{label} ({n}){change(n, prevN)}</div><b className="text-lg">{lakh(amt)}</b></div>
   );
   return (
     <section className="space-y-4">
