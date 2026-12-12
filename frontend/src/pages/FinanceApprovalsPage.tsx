@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import api from "../services/api";
 import { formatDate, formatDateTime } from "../utils/date";
 import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
@@ -652,9 +653,10 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         {!rows.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</div>}
         <div className="text-xs text-gray-500 px-1">{footer}</div>
       </div>
-      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
+      {/* table fits the screen: scrolls both ways inside, header row stays visible */}
+      <FitTable>
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-xs text-gray-500">
+          <thead className="bg-gray-50 text-xs text-gray-500 [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-gray-50 [&_th]:shadow-[inset_0_-1px_0_#e5e7eb]">
             <tr>
               {selectable.length > 0 && (
                 <th className="px-3 py-2 w-8"><input type="checkbox" checked={selectable.length > 0 && selectable.every((r) => sel.has(r.id))}
@@ -689,10 +691,10 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
             {!rows.length && <tr><td colSpan={10} className="p-6 text-center text-gray-400">{mine ? "Nothing waiting for you 🎉" : "No requests match"}</td></tr>}
           </tbody>
         </table>
-        <div className="px-3 py-2 text-xs text-gray-500 border-t flex flex-wrap justify-between gap-2">
+        <div className="sticky bottom-0 left-0 bg-white px-3 py-2 text-xs text-gray-500 border-t flex flex-wrap justify-between gap-2">
           <span>{footer}</span><span>Click a row to open it · click a column title to sort</span>
         </div>
-      </div>
+      </FitTable>
     </section>
   );
 }
@@ -732,9 +734,10 @@ function PaymentsTab({ reqs, rejected, canPay, onOpen, onPay }: { reqs: Req[]; r
         })}
         {!rows.length && !rejected.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">Nothing left to pay 🎉</div>}
       </div>
-      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
+      {/* table fits the screen: scrolls both ways inside, header row stays visible */}
+      <FitTable>
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+          <thead className="bg-gray-50 text-xs text-gray-500 [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-gray-50 [&_th]:shadow-[inset_0_-1px_0_#e5e7eb]"><tr>
             <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to</th><th className="text-right px-3 py-2">To pay</th>
             <th className="text-left px-3 py-2">Approvals</th><th className="text-left px-3 py-2">Needed by</th><th className="px-3 py-2" />
           </tr></thead>
@@ -760,7 +763,7 @@ function PaymentsTab({ reqs, rejected, canPay, onOpen, onPay }: { reqs: Req[]; r
             {!rows.length && !rejected.length && <tr><td colSpan={6} className="p-6 text-center text-gray-400">Nothing left to pay 🎉</td></tr>}
           </tbody>
         </table>
-      </div>
+      </FitTable>
     </section>
   );
 }
@@ -877,9 +880,10 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
         ))}
         {!rows.length && <div className="bg-white rounded-xl p-6 text-center text-gray-400 text-sm">No approved requests yet</div>}
       </div>
-      <div className="hidden md:block bg-white rounded-xl shadow-sm overflow-x-auto">
+      {/* table fits the screen: scrolls both ways inside, header row stays visible */}
+      <FitTable>
         <table className="w-full text-sm">
-          <thead className="bg-gray-50 text-xs text-gray-500"><tr>
+          <thead className="bg-gray-50 text-xs text-gray-500 [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-gray-50 [&_th]:shadow-[inset_0_-1px_0_#e5e7eb]"><tr>
             <th className="text-left px-3 py-2">Request</th><th className="text-left px-3 py-2">Paid to / purpose</th><th className="text-right px-3 py-2">Amount</th>
             {partnerNames.map((n) => <th key={n} className={`text-left px-3 py-2 whitespace-nowrap ${n === byName ? "bg-blue-100 text-blue-800" : ""}`}>{n}</th>)}
             <th className="text-left px-3 py-2">Fully approved</th><th className="text-left px-3 py-2">Payment</th>
@@ -903,7 +907,7 @@ function ApprovedLog({ reqs, onOpen }: { reqs: Req[]; onOpen: (id: number) => vo
             {!rows.length && <tr><td colSpan={6 + partnerNames.length} className="p-6 text-center text-gray-400">{reqs.length ? "No approved requests match" : "No approved requests yet"}</td></tr>}
           </tbody>
         </table>
-      </div>
+      </FitTable>
     </section>
   );
 }
@@ -1460,5 +1464,28 @@ function MembersSetup({ me, onSaved, onError }: { me: Me; onSaved: () => Promise
       <p className="text-xs text-gray-500">Also give the partners, the accounts team and anyone who should raise requests <b>Finance Payments Vs Approvals</b> in User Access Config, so the page shows in their menu.</p>
       <div className="flex justify-end"><button onClick={() => void save()} disabled={saving} className="px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Saving…" : "Save approvers"}</button></div>
     </section>
+  );
+}
+
+/** Desktop table box sized to the screen, with its own vertical and horizontal scroll bars always visible. */
+function FitTable({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState<number>();
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = ref.current; if (!el) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;      // where it sits with the page at the top
+      const room = window.innerHeight - top - 16;
+      // enough room below the filters: fill it; otherwise one screen tall (scroll the page once to bring it fully into view)
+      setH(Math.max(320, room >= 420 ? room : window.innerHeight - 24));
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+  return (
+    <div ref={ref} style={{ maxHeight: h }} className="hidden md:block bg-white rounded-xl shadow-sm overflow-auto always-scroll">
+      {children}
+    </div>
   );
 }
