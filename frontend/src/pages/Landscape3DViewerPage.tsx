@@ -50,11 +50,24 @@ export default function Landscape3DViewerPage() {
     <div className={full ? "fixed inset-0 z-50 bg-[#dfe7ee]" : "-m-4 md:-m-8"}>
       <div className="relative w-full" style={{ height: full ? "100vh" : "calc(100vh - 64px)", minHeight: 480 }}>
         <div ref={host} className="absolute inset-0" />
-        <div className="absolute left-3 top-3 right-3 md:right-auto md:max-w-[600px] bg-white/90 backdrop-blur rounded-xl shadow p-3 text-[#163B2A]">
+        <div className="absolute left-3 top-3 right-3 md:right-auto bg-white/90 backdrop-blur rounded-xl shadow px-3 py-2 text-[#163B2A]"
+          title="Drag to rotate · scroll / pinch to zoom · right-drag (two fingers) to move · click a name to zoom in">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-semibold">Landscape 3D Viewer</span>
+            <span className="font-semibold hidden sm:inline">Landscape 3D Viewer</span>
             <button className={btn(full)} onClick={() => setFull(!full)}>{full ? "Exit full screen" : "Full screen"}</button>
             <button className={btn(labels)} onClick={() => { setLabels(!labels); viewer.current?.showLabels(!labels); }}>Names</button>
+            <select value="" onChange={(e) => { if (e.target.value) viewer.current?.view(e.target.value); }} aria-label="Go to"
+              className="px-3 py-1.5 rounded-full text-sm border border-[#b08a4a] bg-white text-[#163B2A] cursor-pointer">
+              <option value="">Go to…</option>
+              <optgroup label="Views">
+                <option value="overview">Whole layout</option>
+                <option value="top">Top view</option>
+                <option value="entrance">Entrance</option>
+              </optgroup>
+              <optgroup label="Parks & places">
+                {PLACES.map((p) => <option key={p} value={p}>{p}</option>)}
+              </optgroup>
+            </select>
             <form className="flex items-center gap-1" onSubmit={(e) => { e.preventDefault(); find(); }}>
               <input value={plot} onChange={(e) => { setPlot(e.target.value); setPlotMsg(""); }} placeholder="Plot no." inputMode="numeric"
                 className="w-24 border border-[#b08a4a] rounded-lg px-2 py-1 text-sm bg-white" />
@@ -62,15 +75,6 @@ export default function Landscape3DViewerPage() {
             </form>
           </div>
           {plotMsg && <div className="text-xs text-red-700 mt-1">{plotMsg}</div>}
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            <button className={btn(false)} onClick={() => viewer.current?.view("overview")}>Whole layout</button>
-            <button className={btn(false)} onClick={() => viewer.current?.view("top")}>Top view</button>
-            <button className={btn(false)} onClick={() => viewer.current?.view("entrance")}>Entrance</button>
-          </div>
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {PLACES.map((p) => <button key={p} className={btn(false)} onClick={() => viewer.current?.view(p)}>{p}</button>)}
-          </div>
-          <div className="text-xs text-gray-600 mt-2">Drag to rotate · scroll / pinch to zoom · right-drag (two fingers) to move</div>
         </div>
         {loading && <div className="absolute inset-0 flex items-center justify-center pointer-events-none"><div className="bg-white/90 rounded-lg px-4 py-2 shadow text-[#163B2A]">Loading 3D layout…</div></div>}
         {error && <div className="absolute inset-0 flex items-center justify-center"><div className="bg-white rounded-lg px-4 py-2 shadow text-red-700">{error}</div></div>}
