@@ -24,14 +24,14 @@ export type ViewName = "front" | "back" | "top" | "close";
  * the finished 2D plan is laid on each floor, walls / windows / doors / furniture are raised from it.
  */
 export class VillaViewer {
-  private renderer: THREE.WebGLRenderer;
+  private renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
-  private camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
+  private camera!: THREE.PerspectiveCamera;
+  private controls!: OrbitControls;
   private root = new THREE.Group();
   private levels: { full: THREE.Group; low: THREE.Group; common: THREE.Group; labels: THREE.Group }[] = [];
   private raf = 0;
-  private ro: ResizeObserver;
+  private ro?: ResizeObserver;
   private center = new THREE.Vector2();
   private span = 60;
   private facing = "East";
@@ -48,7 +48,9 @@ export class VillaViewer {
   private lamps: THREE.PointLight[] = [];
   private lampGlass?: THREE.MeshStandardMaterial;
 
-  constructor(private host: HTMLElement) {
+  /** host = null: no canvas, only used to build villa geometry for other scenes (see buildExterior). */
+  constructor(private host: HTMLElement | null) {
+    if (!host) return;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
@@ -104,6 +106,7 @@ export class VillaViewer {
   }
 
   private applyMood() {
+    if (!this.hemi) return;   // headless (exterior builder): daylight materials as created
     const eve = this.evening && this.floor === "all";
     this.scene.background = eve ? this.skyEve : this.skyDay;
     (this.scene.fog as THREE.Fog).color.set(eve ? 0x1c2f63 : 0xdfe7ee);
@@ -113,7 +116,7 @@ export class VillaViewer {
     this.sun.color.set(eve ? 0x9fb3e6 : 0xfff3e2);
     this.sun.intensity = eve ? 0.35 : 2.0;
     this.facade.intensity = eve ? 1.25 : 0;
-    this.renderer.toneMappingExposure = eve ? 1.1 : 1.05;
+    if (this.renderer) this.renderer.toneMappingExposure = eve ? 1.1 : 1.05;
     // facade up-lighting: warm glow on every side of the cream walls in the evening
     for (const m of this.facadeMats) { m.emissive.set(eve ? 0x6b5434 : 0x000000); m.emissiveIntensity = eve ? 0.55 : 0; }
     this.lamps.forEach((l) => (l.visible = eve));
@@ -130,6 +133,7 @@ export class VillaViewer {
   }
 
   private resize() {
+    if (!this.host) return;
     const w = this.host.clientWidth || 800, h = this.host.clientHeight || 600;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
@@ -544,6 +548,72 @@ export class VillaViewer {
     parent.add(inst);
   }
 
+  /** Textures, materials and geometries made so far, handed over to whoever shows the exterior. */
+  takeResources() { const d = this.disposables; this.disposables = []; return d; }
+
+  /**
+   * Outside of the villa only (no rooms, furniture, labels or lights), for placing on the site layout.
+   * base = walls, glass, slabs, roofs, cornices, railings, car; detail = window frames / surrounds and wall panel frames.
+   * house = bounding box of the house in plan feet [x0, y0, x1, y1].
+   */
+  buildExterior(model: VillaModel) {
+    this.clear();
+    this.facing = model.facing;
+    const wallSide = this.mat(0xeee3cb, { roughness: 0.82 });
+    const band = this.mat(0xf6efe0, { roughness: 0.75 });
+    const roofTop = this.mat(0xd9d2c4, { roughness: 0.95 });
+    const floorTop = this.mat(0xcfc6b6, { roughness: 0.9 });
+    const glass = this.mat(0x5d7488, { roughness: 0.15, metalness: 0.2 });
+    const frame = this.mat(0x1d1b19, { metalness: 0.5, roughness: 0.4 });
+    const wood = this.mat(0x4a2c1b, { roughness: 0.5 });
+    const grille = this.mat(0x1a1817, { metalness: 0.5, roughness: 0.45, map: this.bars(), alphaTest: 0.5, side: THREE.DoubleSide });
+    const fluted = this.mat(0xf6efe0, { roughness: 0.75, map: this.flutes() });
+    const trim = this.mat(0xf8f2e6, { roughness: 0.7 });
+    const winWood = this.mat(0x4a2a17, { roughness: 0.45 });
+    const ornate = this.mat(0x1a1817, { metalness: 0.5, roughness: 0.45, map: this.ornament(), alphaTest: 0.5, side: THREE.DoubleSide });
+    this.facadeMats = [];
+    const base = new THREE.Group(), detail = new THREE.Group();
+    const all = model.floors.flatMap((f) => (f.roof ?? f.walls).flatMap((p) => p[0]));
+    const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
+    const house: [number, number, number, number] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    model.floors.forEach((f, i) => {
+      const lv = i * LEVEL, isTop = i === model.floors.length - 1;
+      if (i > 0) {
+        f.slab.forEach((p) => this.extrude(p, lv - 1.3, 1.3, [floorTop, fluted], base));
+        (f.slabOut ?? []).forEach((p) => { this.extrude(p, lv - 1.48, 0.2, trim, base); this.extrude(p, lv - 0.3, 0.2, trim, base); });
+      }
+      f.leaves.forEach((p) => this.extrude(p, lv, HEAD, wood, base));
+      f.rails.forEach((p) => {
+        this.extrude(p, lv, 2.1, [band, wallSide], base);
+        this.extrude(p, lv + 2.1, 1.25, [frame, isTop ? ornate : grille], base, false);
+        this.extrude(p, lv + 3.35, 0.12, frame, base);
+      });
+      (f.roof ?? []).forEach((p) => this.extrude(p, lv + WALL_H, 0.4, [roofTop, wallSide], base));
+      const st = f.roofSteps;
+      if (st && st.length === 3) {
+        st[0].forEach((p) => this.extrude(p, lv + WALL_H - 0.95, 0.45, trim, base));
+        st[1].forEach((p) => this.extrude(p, lv + WALL_H - 0.5, 1.15, [band, band], base));
+        st[2].forEach((p) => this.extrude(p, lv + WALL_H + 0.65, 0.25, trim, base));
+        if (isTop) {
+          st[0].forEach((p) => this.extrude(p, lv + WALL_H + 0.9, 1.7, [band, wallSide], base));
+          st[1].forEach((p) => this.extrude(p, lv + WALL_H + 2.6, 0.25, trim, base));
+          st[2].forEach((p) => this.extrude(p, lv + WALL_H + 2.85, 0.15, trim, base));
+        }
+      } else (f.roofEdge ?? []).forEach((p) => this.extrude(p, lv + WALL_H - 0.5, 1.4, [band, band], base));
+      const ring = (f.roof ?? []).map((p) => p[0]);
+      ring.forEach((r) => this.panelFrames(r, lv, trim, detail));
+      f.windows.forEach((p) => this.windowDetail(p[0], lv, ring, trim, winWood, detail));
+      f.walls.forEach((p) => this.extrude(p, lv, WALL_H, [roofTop, wallSide], base));
+      f.windows.forEach((p) => {
+        this.extrude(p, lv, SILL, [roofTop, wallSide], base);
+        this.extrude(p, lv + SILL, HEAD - SILL, [frame, glass], base, false);
+        this.extrude(p, lv + HEAD, WALL_H - HEAD, [roofTop, wallSide], base);
+      });
+      f.lintels.forEach((p) => this.extrude(p, lv + HEAD, WALL_H - HEAD, [roofTop, wallSide], base));
+    });
+    return { base, detail, house };
+  }
+
   /** "all" = the whole villa with full-height walls; a number = that floor open from above (floors over it hidden). */
   setFloor(f: number | "all") {
     this.floor = f;
@@ -588,10 +658,10 @@ export class VillaViewer {
 
   dispose() {
     cancelAnimationFrame(this.raf);
-    this.ro.disconnect();
+    this.ro?.disconnect();
     this.clear();
-    this.controls.dispose();
-    this.renderer.dispose();
-    this.renderer.domElement.remove();
+    this.controls?.dispose();
+    this.renderer?.dispose();
+    this.renderer?.domElement.remove();
   }
 }

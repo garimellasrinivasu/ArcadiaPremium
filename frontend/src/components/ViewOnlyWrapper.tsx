@@ -18,6 +18,7 @@ const PATH_TO_PAGE_KEY: Record<string, string> = {
   "/activities/finance-spent": "FINANCE_SPENT",
   "/activities/master-plan": "MASTER_PLAN",
   "/activities/villa-3d": "VILLA_3D",
+  "/activities/landscape-3d": "LANDSCAPE_3D",
   "/activities/site-attendance": "SITE_ATTENDANCE",
   "/activities/documents": "PROJECT_DOCUMENTS",
   "/activities/partner-investment": "PARTNER_INVESTMENT",
