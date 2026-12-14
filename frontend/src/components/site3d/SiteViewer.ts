@@ -2,7 +2,10 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { VillaViewer, type VillaModel } from "../villa3d/VillaViewer";
-import { buildParkA, inZone } from "./parks";
+import { buildLandscape, type LandscapeMeta } from "./landscape";
+import { featureName, parkAt, PARKS } from "./names";
+import { buildCar, Drive, type DriveView } from "./drive";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 /** Plan point in feet: x → east, z → south (origin = centre of the site). */
 type Pt = [number, number];
@@ -125,18 +128,36 @@ export class SiteViewer {
     // clicking / tapping a name label in the scene zooms in to that place (a drag to rotate does not count)
     const el = this.renderer.domElement;
     let down: [number, number] | null = null;
-    el.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+    el.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; this.hoverEv = null; if (e.pointerType === "mouse") this.onFeature?.(null, 0, 0); });
     el.addEventListener("pointerup", (e) => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
       down = null;
-      const name = this.labelAt(e); if (name) this.view(name);
+      if (this.drive) return;
+      const name = this.labelAt(e);
+      if (name) this.view(name);
+      else { const f = this.featureAt(e); this.onFeature?.(f, e.clientX, e.clientY, true); }
     });
-    el.addEventListener("pointermove", (e) => { if (e.buttons === 0) el.style.cursor = this.labelAt(e) ? "pointer" : ""; });
+    el.addEventListener("pointermove", (e) => {
+      if (e.buttons !== 0) return;
+      const lab = this.labelAt(e);
+      el.style.cursor = lab ? "pointer" : "";
+      this.hoverEv = lab ? null : e;
+    });
+    el.addEventListener("pointerleave", () => { this.hoverEv = null; this.onFeature?.(null, 0, 0); });
     this.resize();
     const loop = () => {
       this.animate();
       if (this.frame++ % 8 === 0) this.updateLod();
-      this.controls.update();
+      const now = performance.now();
+      if (this.hoverEv && now - this.lastHover > 80) {
+        const e = this.hoverEv; this.hoverEv = null; this.lastHover = now;
+        this.onFeature?.(this.featureAt(e), e.clientX, e.clientY);
+      }
+      const dt = (now - this.lastFrame) / 1000; this.lastFrame = now;
+      if (this.drive) {
+        this.drive.step(dt, this.camera, this.controls.target);
+        if (this.drive.done && !this.driveEnded) { this.driveEnded = true; this.onDriveEnd?.(); }
+      } else this.controls.update();
       // keep the (limited) shadow area around what the camera is looking at
       const t = this.controls.target;
       this.sun.position.set(t.x - 420, 700, t.z + 360);
@@ -214,7 +235,47 @@ export class SiteViewer {
     }
   }
 
-  async load(m: SiteModel, groundUrl: string, villaModels?: { east: VillaModel; west: VillaModel }) {
+  /** Meshes of the landscape architect's model (for hover / click names) */
+  private landMeshes: THREE.Mesh[] = [];
+  private drive?: Drive;
+  private driveEnded = false;
+  private labelsBeforeDrive = true;
+  private carEnv?: THREE.Texture;
+  private car?: THREE.Group;
+  private lastFrame = performance.now();
+  /** called when the car reaches the clubhouse */
+  onDriveEnd?: () => void;
+
+  /** Drive a car from the main road through the entrance arch to the clubhouse, camera following it. */
+  startDrive(view: DriveView = "chase") {
+    this.stopDrive();
+    if (!this.carEnv) {
+      // studio reflections for the car paint and chrome (the rest of the scene is unchanged)
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      this.carEnv = this.track(pm.fromScene(new RoomEnvironment(), 0.04).texture); pm.dispose();
+    }
+    const car = this.car ??= buildCar({ track: (o) => this.track(o), envMap: this.carEnv });
+    car.visible = true;
+    this.scene.add(car);
+    this.drive = new Drive(car); this.drive.view = view; this.driveEnded = false;
+    this.fly = undefined; this.controls.enabled = false;
+    this.labelsBeforeDrive = this.labels.visible; this.labels.visible = false;   // clean view while driving
+  }
+  setDriveView(view: DriveView) { if (this.drive) this.drive.view = view; }
+  pauseDrive(p: boolean) { if (this.drive) this.drive.paused = p; }
+  restartDrive() { if (this.drive) { this.drive.dist = 0; this.drive.done = false; this.drive.paused = false; this.driveEnded = false; } }
+  stopDrive() {
+    const d = this.drive; if (!d) return;
+    this.scene.remove(d.car); this.drive = undefined; this.labels.visible = this.labelsBeforeDrive;
+    // stay where the drive was, with the mouse controls back on
+    this.controls.enabled = true;
+    const c = d.car.position;
+    // look across the road at the clubhouse front
+    this.goto(new THREE.Vector3(c.x - 20, 55, c.z - 95), new THREE.Vector3(c.x + 15, 6, c.z + 45), true);
+  }
+  private plantMeshes: THREE.Mesh[] = [];
+
+  async load(m: SiteModel, groundUrl: string, villaModels?: { east: VillaModel; west: VillaModel }, land?: { meta: LandscapeMeta; bin: string }) {
     this.model = m; if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__site = this;
     const tex = await new THREE.TextureLoader().loadAsync(groundUrl);
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -229,20 +290,17 @@ export class SiteViewer {
 
     if (villaModels) this.placeVillas(m, villaModels); else this.buildVillas(m);
     this.buildClub(m.club);
-    this.buildWall(m);
     this.buildPlotWalls(m.pwalls2 ?? []);
     this.buildArch(m.arch);
-    // parks modelled in detail from the landscape presentation replace the generic items from the drawing
-    const out = (r: Ring) => !inZone(r.reduce((a, p) => a + p[0], 0) / r.length, r.reduce((a, p) => a + p[1], 0) / r.length);
-    const g: SiteModel = {
-      ...m,
-      trees: m.trees.filter((t) => !inZone(t[0], t[1])), shrubs: m.shrubs.filter((t) => !inZone(t[0], t[1])), avenue: m.avenue.filter((t) => !inZone(t[0], t[1])),
-      seats: m.seats.filter(out), pwalls: m.pwalls.filter(out), play: m.play.filter(out), decks: m.decks.filter(out), courts: m.courts.filter(out), water: m.water.filter(out),
-    };
-    this.buildPlants(g);
-    this.buildPark(g);
-    const kit = { root: this.root, mat: (p: THREE.MeshStandardMaterialParameters) => this.mat(p), track: <T extends { dispose(): void }>(o: T) => this.track(o) };
-    buildParkA(kit);
+    this.buildPlants(m);
+    if (land) {
+      // the landscape architect's model has every park, the compound wall and all hard landscape
+      const kit = { root: this.root, track: <T extends { dispose(): void }>(o: T) => this.track(o) };
+      this.landMeshes = await buildLandscape(kit, land.meta, land.bin, this.renderer.capabilities.getMaxAnisotropy());
+    } else {
+      this.buildWall(m);
+      this.buildPark(m);
+    }
     this.buildLabels(m);
     this.view("overview", false);
   }
@@ -503,7 +561,7 @@ export class SiteViewer {
       tmp.position.set(x + rr * 0.25, h * 0.62 + rr * 0.55, z - rr * 0.2); tmp.scale.set(rr * 0.7, rr * 0.6, rr * 0.7); tmp.updateMatrix();
       crowns.setMatrixAt(i * 2 + 1, tmp.matrix); crowns.setColorAt(i * 2 + 1, col.clone().offsetHSL(0, 0, 0.04));
     });
-    for (const o of [trunks, crowns]) { o.castShadow = true; o.receiveShadow = true; this.root.add(o); }
+    for (const o of [trunks, crowns]) { o.castShadow = true; o.receiveShadow = true; o.userData.material = "PLANTATION"; this.root.add(o); this.plantMeshes.push(o); }
 
     const shrubG = this.track(new THREE.IcosahedronGeometry(1, 0));
     const sh = new THREE.InstancedMesh(shrubG, this.mat({ color: 0xffffff, roughness: 0.95, flatShading: true }), m.shrubs.length);
@@ -515,7 +573,7 @@ export class SiteViewer {
       col.offsetHSL(0, -0.08, -0.04);
       sh.setColorAt(i, col);
     });
-    sh.castShadow = true; sh.receiveShadow = true; this.root.add(sh);
+    sh.castShadow = true; sh.receiveShadow = true; sh.userData.material = "PLANTATION"; this.root.add(sh); this.plantMeshes.push(sh);
   }
 
   private flat(rings: Ring[], h: number, m: THREE.Material, base = 0) {
@@ -593,7 +651,24 @@ export class SiteViewer {
     }
   }
 
-  showLabels(on: boolean) { this.labels.visible = on; }
+  showLabels(on: boolean) { if (this.drive) this.labelsBeforeDrive = on; else this.labels.visible = on; }
+
+  /** Called with the landscape feature under the pointer (null when none); `pinned` for a click / tap. */
+  onFeature?: (f: { name: string; park?: string; material: string; x: number; z: number } | null, sx: number, sy: number, pinned?: boolean) => void;
+  private hoverEv: PointerEvent | null = null;
+  private lastHover = 0;
+
+  /** Landscape feature under the pointer, if any. */
+  featureAt(e: { clientX: number; clientY: number }) {
+    if (!this.landMeshes.length) return null;
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+    const hit = this.ray.intersectObjects([...this.landMeshes, ...this.plantMeshes], false)[0];
+    if (!hit) return null;
+    const material = hit.object.userData.material as string;
+    const { x, z } = hit.point;
+    return { name: featureName(material, x, z), park: parkAt(x, z), material, x, z };
+  }
 
   /** Name of the label under the pointer, if any. */
   private labelAt(e: PointerEvent): string | null {
@@ -618,7 +693,15 @@ export class SiteViewer {
       const a = m.arch.a, b = m.arch.b, mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
       return this.goto(new THREE.Vector3(mx - 120, 32, mz + 18), new THREE.Vector3(mx + 60, 12, mz), animate);
     }
-    if (name === "Park A") return this.frameArea(-423, -258, 155, 85, 0, 0.9, animate);
+    const box = PARKS[name];
+    if (box) {
+      // zoom so the whole park fills the screen, looking in from the outside of the layout where possible
+      const [x0, z0, x1, z1] = box, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, W = x1 - x0, D = z1 - z0;
+      const HEAD: Record<string, number> = { "Park A": 0, "Park B": 0, "Central Park": -Math.PI / 2 };
+      const h = HEAD[name] ?? Math.atan2(-cz, -cx);
+      const across = Math.abs(W * Math.sin(h)) + Math.abs(D * Math.cos(h)), deep = Math.abs(W * Math.cos(h)) + Math.abs(D * Math.sin(h));
+      return this.frameArea(cx, cz, Math.max(110, across * 1.1), Math.max(60, deep), h, name === "Central Park" ? 1.1 : 0.9, animate);
+    }
     const p = m.parks.find((q) => q[0] === name); if (!p) return;
     const [, x, z] = p;
     // parks on the edge are viewed from outside the layout, so the villas do not hide them
