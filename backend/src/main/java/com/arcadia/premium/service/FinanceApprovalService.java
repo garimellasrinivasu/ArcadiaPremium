@@ -60,7 +60,7 @@ public class FinanceApprovalService {
             "Labourers Payment", "Loans Given", "Loans Returned");
     public static final String OTHER = "Other";
     /** Suggestions for Vendor type; anything else can be typed and is then suggested next time */
-    private static final List<String> VENDOR_TYPES = List.of("Iron / Steel", "Cement", "Sand", "Bricks / Blocks", "Aggregate / Metal",
+    public static final List<String> VENDOR_TYPES = List.of("Iron / Steel", "Cement", "Sand", "Bricks / Blocks", "Aggregate / Metal",
             "Labour", "Sub Contractor", "Electrical", "Plumbing", "Tiles / Granite", "Paint", "Wood / Carpentry", "Hardware",
             "Machinery / Equipment rent", "Transport", "Services / Consultant");
     private static final int VENDOR_TYPE_MAX = 60;
@@ -73,6 +73,8 @@ public class FinanceApprovalService {
     private final FinanceRequestRepository requests;
     @Autowired
     private FinanceVendorOptionRepository vendorOptions;
+    @Autowired
+    private FinanceFlowService flow;
     private final FinanceApprovalRepository approvals;
     private final FinancePaymentRepository payments;
     private final FinanceRequestEventRepository events;
@@ -162,7 +164,7 @@ public class FinanceApprovalService {
         return userOf(auth).map(u -> (u.getFirstName() + " " + Optional.ofNullable(u.getLastName()).orElse("")).trim()).orElse(auth.getName());
     }
 
-    private String displayNameOf(Authentication auth) {
+    public String displayNameOf(Authentication auth) {
         return memberOf(auth, PARTNER).or(() -> memberOf(auth, ACCOUNTS)).map(FinanceApprovalMember::getDisplayName).orElseGet(() -> nameOf(auth));
     }
 
@@ -209,12 +211,15 @@ public class FinanceApprovalService {
         Map<Long, List<FinancePayment>> pay = ids.isEmpty() ? Map.of() : payments.findByRequestIdIn(ids).stream()
                 .sorted(Comparator.comparing(FinancePayment::getPaidOn).thenComparing(FinancePayment::getId))
                 .collect(Collectors.groupingBy(FinancePayment::getRequestId));
-        return rs.stream().map(r -> dto(r, ap.getOrDefault(r.getId(), List.of()), pay.getOrDefault(r.getId(), List.of()))).toList();
+        Map<Long, List<Map<String, Object>>> inv = flow.linksOf(ids);
+        return rs.stream().map(r -> dto(r, ap.getOrDefault(r.getId(), List.of()), pay.getOrDefault(r.getId(), List.of()),
+                inv.getOrDefault(r.getId(), List.of()))).toList();
     }
 
     public Map<String, Object> get(Long id, Authentication auth) {
         FinanceRequest r = visible(id, auth);
-        Map<String, Object> d = dto(r, approvals.findByRequestIdOrderByIdAsc(id), payments.findByRequestIdOrderByPaidOnAscIdAsc(id));
+        Map<String, Object> d = dto(r, approvals.findByRequestIdOrderByIdAsc(id), payments.findByRequestIdOrderByPaidOnAscIdAsc(id),
+                flow.linksOf(List.of(id)).getOrDefault(id, List.of()));
         d.put("events", events.findByRequestIdOrderByEventAtAscIdAsc(id).stream().map(e -> Map.of(
                 "at", e.getEventAt(), "by", Optional.ofNullable(e.getByName()).orElse(""),
                 "kind", Optional.ofNullable(e.getKind()).orElse(""), "text", Optional.ofNullable(e.getText()).orElse(""))).toList());
@@ -227,7 +232,7 @@ public class FinanceApprovalService {
         return r;
     }
 
-    private Map<String, Object> dto(FinanceRequest r, List<FinanceApproval> ap, List<FinancePayment> pay) {
+    private Map<String, Object> dto(FinanceRequest r, List<FinanceApproval> ap, List<FinancePayment> pay, List<Map<String, Object>> inv) {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("id", r.getId());
         d.put("requestNo", r.getRequestNo());
@@ -240,6 +245,8 @@ public class FinanceApprovalService {
         d.put("paidTo", r.getPaidTo());
         d.put("vendorType", r.getVendorType());
         d.put("billRemarks", r.getBillRemarks());
+        d.put("advance", Boolean.TRUE.equals(r.getAdvance()));
+        d.put("invoices", inv);
         d.put("amount", r.getAmount());
         d.put("paymentMode", r.getPaymentMode());
         d.put("neededBy", r.getNeededBy());
@@ -410,6 +417,9 @@ public class FinanceApprovalService {
         r.setStatus(PENDING);
         r = requests.save(r);
         r.setRequestNo(String.format("FA-%04d", r.getId()));
+        // against vendor invoice(s), or an advance with no invoice
+        boolean linked = flow.linkInvoices(r, b.get("invoiceIds"));
+        r.setAdvance(!linked && Boolean.TRUE.equals(b.get("advance")));
         r = requests.save(r);
         for (FinanceApprovalMember p : partners) {
             FinanceApproval a = new FinanceApproval();
@@ -507,7 +517,8 @@ public class FinanceApprovalService {
         if (vendorType.length() > VENDOR_TYPE_MAX) throw new IllegalArgumentException("Vendor type is too long");
         // a bill comes as a separate upload right after; without one, a remark is required
         String billRemarks = str(b.get("billRemarks"));
-        if (!Boolean.TRUE.equals(b.get("withBill")) && billRemarks == null)
+        boolean againstInvoice = b.get("invoiceIds") instanceof List<?> l && !l.isEmpty();
+        if (!Boolean.TRUE.equals(b.get("withBill")) && !againstInvoice && billRemarks == null)
             throw new IllegalArgumentException("No bill attached: please enter the remarks");
         if (billRemarks != null && billRemarks.length() > 2000) throw new IllegalArgumentException("Remarks are too long");
         BigDecimal amt = money(b.get("amount"));

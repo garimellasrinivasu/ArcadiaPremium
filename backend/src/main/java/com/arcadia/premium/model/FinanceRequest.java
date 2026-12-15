@@ -41,6 +41,8 @@ public class FinanceRequest {
     private String billRemarks;
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
+    /** Advance to a vendor, not against any invoice */
+    private Boolean advance;
     @Column(length = 30)
     private String paymentMode;
     private LocalDate neededBy;
@@ -82,6 +84,8 @@ public class FinanceRequest {
     public void setType(String type) { this.type = type; }
     public String getPaidTo() { return paidTo; }
     public void setPaidTo(String paidTo) { this.paidTo = paidTo; }
+    public Boolean getAdvance() { return advance; }
+    public void setAdvance(Boolean advance) { this.advance = advance; }
     public BigDecimal getAmount() { return amount; }
     public void setAmount(BigDecimal amount) { this.amount = amount; }
     public String getPaymentMode() { return paymentMode; }

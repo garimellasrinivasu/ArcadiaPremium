@@ -4,6 +4,7 @@ import api from "../services/api";
 import { formatDate, formatDateTime } from "../utils/date";
 import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
+import { BalanceStrip, InflowTab, InvoicesTab, ReportsTab, VendorBalancesTab, VendorModal, VendorPendingBox, VendorsTab, type InvoiceData, type ReceiptData, type VendorRow } from "./FinanceFlows";
 
 /* ---------------------------------------------------------------- types */
 
@@ -15,6 +16,7 @@ export interface Payment {
 export interface Req {
   id: number; requestNo: string; projectName: string | null; toProjectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
   vendorType?: string | null; billRemarks?: string | null;
+  advance?: boolean; invoices?: { invoiceId: number; invoiceNo: string; invoiceDate: string; amount: number }[];
   paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
   raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
   fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
@@ -30,7 +32,9 @@ interface Me {
 }
 interface Vendor { name: string; vendorType: string | null }
 interface TypeRow { id: number; name: string; active: boolean; used: number; locked: boolean }
-type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup" | "types";
+type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup" | "types" | "inv" | "bal" | "vendors";
+/** Arcadia Financials: InFlow (money received), OutFlow (the payment requests) and Reports */
+type Area = "in" | "out" | "rep";
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -120,6 +124,13 @@ export default function FinanceApprovalsPage() {
   const [detail, setDetail] = useState<Req | null>(null);
   const [payFor, setPayFor] = useState<Req | null>(null);
   const [showDeck, setShowDeck] = useState(false);
+  const [area, setArea] = useState<Area>("out");
+  const [rcpt, setRcpt] = useState<ReceiptData | null>(null);
+  const [inv, setInv] = useState<InvoiceData | null>(null);
+  const [addReceipt, setAddReceipt] = useState(false);
+  const [stmtVendor, setStmtVendor] = useState("");
+  const [projects, setProjects] = useState<string[]>([]);
+  const [vendorRows, setVendorRows] = useState<VendorRow[]>([]);
 
   const toastTimer = useRef(0);
   const flash = (t: string, ms = 3000) => {
@@ -130,12 +141,18 @@ export default function FinanceApprovalsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [m, l] = await Promise.all([api.get<Me>("/finance-approvals/me"), api.get<Req[]>("/finance-approvals")]);
-      setMe(m.data); setReqs(l.data); setError("");
+      const [m, l, iv] = await Promise.all([api.get<Me>("/finance-approvals/me"), api.get<Req[]>("/finance-approvals"), api.get<InvoiceData>("/finance-approvals/invoices")]);
+      setMe(m.data); setReqs(l.data); setInv(iv.data); setError("");
+      setVendorRows((await api.get<VendorRow[]>("/finance-approvals/vendors")).data);
+      if (m.data.seesAll) setRcpt((await api.get<ReceiptData>("/finance-approvals/receipts")).data);
     } catch (e) { setError(errOf(e)); }
     setLoading(false);
   }, []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { api.get<{ id: number; name: string }[]>("/projects/active").then((r) => setProjects(r.data.map((p) => p.name))).catch(() => {}); }, []);
+  const raise = () => { setArea("out"); setTab("raise"); };
+  // the sub-tab Finance OutFlow opens on (never straight into Raise a Request)
+  const homeTab: Tab = !me?.seesAll ? "all" : me.partnerUserId != null ? "mine" : me.accounts ? "pay" : "dash";
 
   const openDetail = async (id: number) => {
     try { setDetail((await api.get<Req>(`/finance-approvals/${id}`)).data); } catch (e) { setError(errOf(e)); }
@@ -162,6 +179,7 @@ export default function FinanceApprovalsPage() {
     ...(me.seesAll ? [["pay", "💰 Payments", toPay.length] as [Tab, string, number | null]] : []),
     ["all", me.seesAll ? "📋 All Requests" : "📋 My Requests", null],
     ...(me.seesAll ? [["log", "📚 Approved Log", null], ["reports", "📅 Weekly / Monthly", null]] as [Tab, string, number | null][] : []),
+    ["vendors", "🏢 Vendors", null], ["inv", "🧾 Vendor Invoices", null], ["bal", "📒 Vendor Balances", null],
     ...(me.canManageTypes ? [["types", "🏷 Types", null] as [Tab, string, number | null]] : []),
     ...(me.admin ? [["setup", "⚙ Approvers", null] as [Tab, string, number | null]] : []),
   ];
@@ -169,9 +187,9 @@ export default function FinanceApprovalsPage() {
   return (
     <div className="space-y-3 sm:space-y-4 max-w-7xl pb-24 sm:pb-0">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-lg sm:text-2xl font-bold text-gray-800 mr-auto leading-tight">💳 Finance Payments Vs Approvals</h1>
+        <h1 className="text-lg sm:text-2xl font-bold text-gray-800 mr-auto leading-tight">🏦 Arcadia Financials</h1>
         {me.seesAll && <button onClick={() => setShowDeck(true)} className="px-3 sm:px-4 py-2 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 hover:bg-blue-50">📽 Presentation</button>}
-        <button onClick={() => setTab("raise")} className="hidden sm:inline-block px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>
+        {area === "out" && <button onClick={raise} className="hidden sm:inline-block px-4 py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700">+ Raise Request</button>}
       </div>
 
       {error && <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm flex justify-between gap-2"><span>{error}</span><button onClick={() => setError("")}>&times;</button></div>}
@@ -181,10 +199,25 @@ export default function FinanceApprovalsPage() {
         </div>
       )}
 
+      {me.seesAll && rcpt && <BalanceStrip reqs={reqs} receipts={rcpt.receipts} />}
+      {me.seesAll && (
+        <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto [scrollbar-width:none]">
+          <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max">
+            {([["in", "⬇ Finance InFlow", null], ["out", "⬆ Finance OutFlow", waitingForMe.length || null], ["rep", "📊 Reports", null]] as [Area, string, number | null][]).map(([k, l, n]) => (
+              <button key={k} onClick={() => { setArea(k); setTab((t) => (t === "raise" ? homeTab : t)); }} className={`px-4 py-2 text-sm font-semibold rounded-lg whitespace-nowrap ${area === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
+                {l}{n ? <span className={`ml-1.5 ${chip} ${area === k ? "bg-white/25 text-white" : "bg-red-100 text-red-700"}`}>{n}</span> : null}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {area === "in" && me.seesAll && rcpt && <InflowTab data={rcpt} reqs={reqs} admin={me.admin} addOpen={addReceipt} setAddOpen={setAddReceipt} onChanged={load} onError={setError} flash={flash} />}
+      {area === "rep" && me.seesAll && rcpt && <ReportsTab reqs={reqs} receipts={rcpt.receipts} inv={inv} onError={setError} />}
+
+      {area === "out" && <>
       <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto [scrollbar-width:none]">
-      <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max sm:w-fit sm:flex-wrap">
+      <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max">
         {tabs.map(([k, l, n]) => (
-          <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 sm:py-1.5 text-sm rounded-lg whitespace-nowrap ${tab === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
+          <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 sm:py-1.5 text-sm rounded-lg whitespace-nowrap ${tab === k ? "bg-gray-800 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
             {l}{n != null && n > 0 && <span className={`ml-1.5 ${chip} ${tab === k ? "bg-white/25 text-white" : k === "mine" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>{n}</span>}
           </button>
         ))}
@@ -199,7 +232,7 @@ export default function FinanceApprovalsPage() {
       {tab === "pay" && me.seesAll && <PaymentsTab reqs={toPay} rejected={reqs.filter((r) => r.status === "REJECTED" && r.balance > 0.004)} canPay={me.canPay} onOpen={openDetail} onPay={setPayFor} />}
       {tab === "log" && me.seesAll && <ApprovedLog reqs={reqs.filter((r) => r.status === "APPROVED")} onOpen={openDetail} />}
       {tab === "reports" && me.seesAll && <Reports reqs={reqs} partners={partners} />}
-      {tab === "raise" && <RaiseForm me={me} onCancel={() => setTab("all")} onError={setError} onTypesChanged={load}
+      {tab === "raise" && <RaiseForm me={me} inv={inv} onShowStatement={(v) => { setStmtVendor(v); setTab("bal"); }} onCancel={() => setTab("all")} onError={setError} onTypesChanged={load}
         onCreated={async (r) => {
           const wa = whatsAppSummary(r.whatsApp);
           flash(`${r.requestNo} sent to all partners for approval` + (wa ? "\n" + wa : ""), wa ? 12000 : 3000);
@@ -208,6 +241,12 @@ export default function FinanceApprovalsPage() {
       {showDeck && me.seesAll && <DeckDialog reqs={reqs} partners={partners} onClose={() => setShowDeck(false)} onError={setError} />}
       {tab === "types" && me.canManageTypes && <TypesSetup onChanged={load} onError={setError} />}
       {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
+      {tab === "vendors" && <VendorsTab rows={vendorRows} inv={inv} vendorTypes={me.vendorTypes || []} full={me.seesAll} canEdit={me.seesAll}
+        onChanged={load} onShowStatement={(v) => { setStmtVendor(v); setTab("bal"); }} onError={setError} flash={flash} />}
+      {tab === "inv" && inv && <InvoicesTab data={inv} vendorTypes={me.vendorTypes || []} vendors={me.vendors || []} canEdit={me.seesAll} full={me.seesAll} projects={projects}
+        onChanged={load} onOpenReq={openDetail} onError={setError} flash={flash} />}
+      {tab === "bal" && inv && <VendorBalancesTab key={stmtVendor} data={inv} start={stmtVendor} onOpenReq={openDetail} onError={setError} />}
+      </>}
 
       {detail && (
         <DetailModal r={detail} me={me} onClose={() => setDetail(null)} onPay={() => setPayFor(detail)} onError={setError}
@@ -217,8 +256,8 @@ export default function FinanceApprovalsPage() {
         <PayModal r={payFor} me={me} onClose={() => setPayFor(null)}
           onSaved={async (r) => { setPayFor(null); flash("Payment recorded"); if (detail?.id === r.id) setDetail(r); await load(); }} />
       )}
-      {tab !== "raise" && (
-        <button onClick={() => setTab("raise")} className="sm:hidden fixed bottom-5 right-4 z-40 px-5 py-3.5 rounded-full bg-blue-600 text-white font-semibold shadow-lg active:scale-95">+ Raise</button>
+      {area === "out" && tab !== "raise" && (
+        <button onClick={raise} className="sm:hidden fixed bottom-5 right-4 z-40 px-5 py-3.5 rounded-full bg-blue-600 text-white font-semibold shadow-lg active:scale-95">+ Raise</button>
       )}
       {toast && <div onClick={() => setToast("")} title="Tap to close"
         className="fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 w-[calc(100%-2rem)] sm:w-auto sm:max-w-lg bg-gray-900 text-white text-sm px-4 py-2.5 rounded-lg shadow-lg z-[70] whitespace-pre-line leading-relaxed cursor-pointer">{toast}</div>}
@@ -389,7 +428,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
 function requestRows(rs: Req[]) {
   return rs.map((r) => ({
     "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "From project": r.projectName || "", "To project": toProj(r),
-    "Payment type": r.type, "Other – reason": r.typeNotes || "", "Vendor type": r.vendorType || "", "Vendor / company": r.paidTo, "No bill – remarks": r.billRemarks || "", "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
+    "Payment type": r.type, "Other – reason": r.typeNotes || "", "Vendor type": r.vendorType || "", "Vendor / company": r.paidTo, "No bill – remarks": r.billRemarks || "", "Against invoice(s)": (r.invoices || []).map((i) => i.invoiceNo).join(", ") || (r.advance ? "Advance" : ""), "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
     "Needed by": formatDate(r.neededBy), "Approval": STATUS_LABEL[r.status] || r.status,
     ...Object.fromEntries(r.approvals.map((a) => [a.partnerName, a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`])),
     "Pending with": pendingWith(r).map((a) => a.partnerName).join(", "),
@@ -1056,8 +1095,8 @@ function Reports({ reqs, partners }: { reqs: Req[]; partners: Member[] }) {
 
 /* ---------------------------------------------------------------- raise */
 
-function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
-  me: Me; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void; onTypesChanged: () => Promise<void>;
+function RaiseForm({ me, inv, onShowStatement, onCancel, onCreated, onError, onTypesChanged }: {
+  me: Me; inv: InvoiceData | null; onShowStatement: (vendor: string) => void; onCancel: () => void; onCreated: (r: Req) => Promise<void>; onError: (e: string) => void; onTypesChanged: () => Promise<void>;
 }) {
   const [newType, setNewType] = useState<string | null>(null);
   const [addingType, setAddingType] = useState(false);
@@ -1077,12 +1116,17 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
   const [f, setF] = useState({ projectName: "", toProjectName: "", type: me.types[0], typeNotes: "", paidTo: "", vendorType: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", billRemarks: "", urgent: false });
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  // vendor invoices this payment is for, or an advance with no invoice
+  const [picked, setPicked] = useState<number[]>([]);
+  const [advance, setAdvance] = useState(false);
+  useEffect(() => { setPicked([]); setAdvance(false); }, [f.paidTo]);
   // vendor type / vendor lists, with "+ Add new …" (saved at once, so everyone sees them next time)
   const [vTypes, setVTypes] = useState<string[]>(me.vendorTypes || []);
   const [vendors, setVendors] = useState<Vendor[]>(me.vendors || []);
   const [newVT, setNewVT] = useState<string | null>(null);
   const [newV, setNewV] = useState<string | null>(null);
   const [addingV, setAddingV] = useState(false);
+  const [addVendor, setAddVendor] = useState(false);
   const shownVendors = f.vendorType ? vendors.filter((v) => !v.vendorType || v.vendorType === f.vendorType) : vendors;
   const addVendorOption = async (kind: "VENDOR_TYPE" | "VENDOR", name: string) => {
     if (!name.trim()) return;
@@ -1102,7 +1146,7 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
     setF((x) => ({ ...x, vendorType: v, paidTo: vendors.some((o) => o.name === x.paidTo && (!o.vendorType || o.vendorType === v)) ? x.paidTo : "" }));
   };
   const pickVendor = (v: string) => {
-    if (v === "__new__") { if (!f.vendorType) { setErr("Choose the vendor type first"); return; } setNewV(""); return; }
+    if (v === "__new__") { setAddVendor(true); return; }
     setNewV(null);
     const t = vendors.find((o) => o.name === v)?.vendorType;
     setF((x) => ({ ...x, paidTo: v, vendorType: x.vendorType || t || "" }));
@@ -1134,11 +1178,11 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
     if (!f.paidTo.trim()) return setErr("Enter the vendor name / company name");
     if (!(amt > 0)) return setErr("Enter an amount greater than 0");
     if (!f.purpose.trim()) return setErr("Enter the purpose");
-    if (!file && !f.billRemarks.trim()) return setErr("No bill attached: please enter the remarks (or attach the bill)");
+    if (!file && !picked.length && !f.billRemarks.trim()) return setErr("No bill attached: please enter the remarks (or attach the bill, or tick the vendor invoice)");
     if (file && file.size > 15 * 1024 * 1024) return setErr("The attachment is larger than 15 MB");
     setSaving(true);
     try {
-      let r = (await api.post<Req>("/finance-approvals", { ...f, typeNotes: f.type === "Other" ? f.typeNotes : null, amount: amt, neededBy: f.neededBy || null, withBill: !!file, billRemarks: file ? null : f.billRemarks })).data;
+      let r = (await api.post<Req>("/finance-approvals", { ...f, typeNotes: f.type === "Other" ? f.typeNotes : null, amount: amt, neededBy: f.neededBy || null, withBill: !!file, billRemarks: file || picked.length ? null : f.billRemarks, invoiceIds: picked, advance: advance && !picked.length })).data;
       if (file) {
         const fd = new FormData(); fd.append("file", file);
         try { r = (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data; }
@@ -1189,6 +1233,21 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
               <option value="__new__">+ Add new vendor / company…</option>
             </select>
             {newV !== null && addRow(newV, setNewV, () => void addVendorOption("VENDOR", newV), () => setNewV(null), `New ${f.vendorType} vendor / company name`, 200)}</label>
+          {(() => {
+            const vs = f.paidTo ? inv?.vendors.find((x) => x.name.toLowerCase() === f.paidTo.toLowerCase()) : undefined;
+            const bal = vs ? vs.pending : 0;
+            return (
+              <label className="space-y-1"><span className="text-xs text-gray-500">Current balance of this vendor (₹)</span>
+                <input disabled value={!f.paidTo ? "Choose a vendor" : inr(bal)} title="Invoices entered − paid against them"
+                  className={`${inp} bg-gray-100 cursor-not-allowed font-bold ${!f.paidTo ? "text-gray-400 font-normal" : bal > 0 ? "text-red-600" : "text-green-700"}`} />
+                {f.paidTo && <span className="text-xs text-gray-500">{vs ? `Invoiced ${inr(vs.invoiced)} · Paid ${inr(vs.paid)}${vs.inRequest ? ` · ${inr(vs.inRequest)} already in a request` : ""}` : "No invoices entered for this vendor yet"}</span>}
+              </label>
+            );
+          })()}
+          {f.paidTo && newV === null && (
+            <VendorPendingBox vendor={f.paidTo} data={inv} picked={picked} setPicked={setPicked} advance={advance} setAdvance={setAdvance} amount={amt}
+              onAmount={(a) => set("amount", a > 0 ? String(Math.round(a * 100) / 100) : "")} onShowStatement={() => onShowStatement(f.paidTo)} />
+          )}
           <label className="space-y-1"><span className="text-xs text-gray-500">Amount (₹) *</span><input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" className={inp} />
             {amt > 0 && <span className="text-xs text-gray-500">{inr(amt)}</span>}</label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Payment mode</span>
@@ -1204,7 +1263,7 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
             <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
             {file ? <>📎 {file.name} <button type="button" onClick={(e) => { e.preventDefault(); setFile(null); }} className="ml-2 text-red-600 text-xs">remove</button></> : "📎 Attach bill, quotation or proof (PDF / photo / Excel / Word, up to 15 MB)"}
           </label>
-          {!file && (
+          {!file && !picked.length && (
             <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Remarks: no bill attached *</span>
               <textarea rows={2} value={f.billRemarks} onChange={(e) => set("billRemarks", e.target.value)} maxLength={2000} placeholder="Why there is no bill yet, and what backs this payment (e.g. bill to follow, advance against PO no …)" className={`${inp} border-amber-400 bg-amber-50/40`} /></label>
           )}
@@ -1213,6 +1272,13 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
         <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2"><button onClick={onCancel} className="px-4 py-3 sm:py-2 text-sm rounded-lg border">Cancel</button>
           <button onClick={() => void submit()} disabled={saving || !partners.length} className="px-4 py-3 sm:py-2 text-sm font-semibold rounded-lg bg-blue-600 text-white disabled:opacity-50">{saving ? "Sending…" : "Submit for approval"}</button></div>
       </div>
+      {addVendor && <VendorModal v={null} vendorTypes={vTypes} full={me.seesAll} presetType={f.vendorType} onClose={() => setAddVendor(false)}
+        onSaved={async (name, type) => {
+          setAddVendor(false);
+          setVendors((xs) => [...xs.filter((x) => x.name !== name), { name, vendorType: type }]);
+          setVTypes((ts) => (ts.some((t) => t.toLowerCase() === type.toLowerCase()) ? ts : [...ts, type]));
+          setF((x) => ({ ...x, paidTo: name, vendorType: type })); setNewV(null);
+        }} />}
       <div className="space-y-3">
         <div className="bg-white rounded-xl p-4 shadow-sm text-sm">
           <h3 className="font-semibold mb-2">What happens next</h3>
@@ -1380,6 +1446,8 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
             <div className="mt-3 space-y-1">
               {r.attachmentName ? <button onClick={() => void openAttachment()} className="text-blue-600 underline break-all text-left">📎 {r.attachmentName}</button> : <span className="text-gray-400">No attachment</span>}
               {r.billRemarks && <div className="text-xs mt-1 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 break-words">No bill – remarks: {r.billRemarks}</div>}
+              {!!r.invoices?.length && <div className="text-xs mt-1 p-2 rounded-lg bg-blue-50 border border-blue-200 text-blue-900">🧾 Against invoice(s): {r.invoices.map((i) => `${i.invoiceNo} (${inr(i.amount)})`).join(", ")}</div>}
+              {r.advance && <div className="text-xs mt-1 p-2 rounded-lg bg-purple-50 border border-purple-200 text-purple-900">Advance payment (no invoice yet)</div>}
               {canAttach && (
                 <label className="block text-xs text-blue-600 cursor-pointer hover:underline">
                   <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />
