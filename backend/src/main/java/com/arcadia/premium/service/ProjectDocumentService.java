@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -29,6 +30,12 @@ public class ProjectDocumentService {
         "application/vnd.ms-excel", // .xls
         "image/png",
         "image/jpeg"
+    );
+
+    /** CAD / 3D files: browsers send no reliable type for these, so they are recognised by extension */
+    private static final Map<String, String> EXTENSION_TYPES = Map.of(
+        ".dwg", "application/acad",
+        ".skp", "application/vnd.sketchup.skp"
     );
 
     private static final long MAX_SIZE = 100L * 1024 * 1024; // 100 MB
@@ -60,12 +67,13 @@ public class ProjectDocumentService {
         if (file.getSize() > MAX_SIZE) {
             throw new RuntimeException("File size exceeds 100 MB limit.");
         }
-        String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_TYPES.contains(contentType)) {
-            throw new RuntimeException("File type not allowed. Accepted: PDF, DOCX, PPT, PPTX, XLSX, XLS, PNG, JPEG.");
-        }
-
         String originalName = file.getOriginalFilename() != null ? file.getOriginalFilename() : "unnamed";
+        int dot = originalName.lastIndexOf('.');
+        String ext = dot >= 0 ? originalName.substring(dot).toLowerCase() : "";
+        String contentType = EXTENSION_TYPES.containsKey(ext) ? EXTENSION_TYPES.get(ext) : file.getContentType();
+        if (contentType == null || !(ALLOWED_TYPES.contains(contentType) || EXTENSION_TYPES.containsValue(contentType))) {
+            throw new RuntimeException("File type not allowed. Accepted: PDF, DOCX, PPT, PPTX, XLSX, XLS, PNG, JPEG, DWG, SKP.");
+        }
         String displayName = (customFileName != null && !customFileName.isBlank())
                 ? customFileName.trim()
                 : originalName;

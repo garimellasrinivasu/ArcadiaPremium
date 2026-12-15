@@ -20,6 +20,8 @@ function formatFileSize(bytes: number): string {
 
 function fileIcon(contentType: string): string {
   if (contentType === "application/pdf") return "\u{1F4C4}";
+  if (contentType.includes("sketchup")) return "\u{1F3D7}";   // SketchUp 3D model
+  if (contentType.includes("acad") || contentType.includes("dwg")) return "\u{1F4D0}";   // AutoCAD drawing
   if (contentType.startsWith("image/")) return "\u{1F5BC}";
   if (contentType.includes("wordprocessingml")) return "\u{1F4DD}";
   if (contentType.includes("presentation") || contentType.includes("powerpoint")) return "\u{1F4CA}";
@@ -1509,7 +1511,7 @@ export default function ProjectDocumentsPage() {
     "application/x-autocad",               // .dwg alternate
     "image/vnd.dwg",                       // .dwg alternate
   ];
-  const ALLOWED_EXTENSIONS = [".pdf",".docx",".ppt",".pptx",".xlsx",".xls",".png",".jpg",".jpeg",".dwg"];
+  const ALLOWED_EXTENSIONS = [".pdf",".docx",".ppt",".pptx",".xlsx",".xls",".png",".jpg",".jpeg",".dwg",".skp"];
 
   /* ─── Files selected (multiple) ─── */
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -1950,12 +1952,12 @@ export default function ProjectDocumentsPage() {
 
               <div>
                 <input ref={fileInputRef} type="file" multiple
-                  accept=".pdf,.docx,.ppt,.pptx,.xlsx,.xls,.png,.jpg,.jpeg,.dwg"
+                  accept=".pdf,.docx,.ppt,.pptx,.xlsx,.xls,.png,.jpg,.jpeg,.dwg,.skp"
                   onChange={handleFileChange} disabled={uploading}
                   className="w-full text-xs sm:text-sm text-gray-600 file:mr-2 sm:file:mr-3 file:py-2 file:px-3 sm:file:px-4 file:rounded-lg file:border-0 file:text-xs sm:file:text-sm file:font-medium file:bg-arcadia-50 file:text-arcadia-700 hover:file:bg-arcadia-100 cursor-pointer disabled:opacity-50"
                 />
                 <p className="text-[10px] sm:text-xs text-gray-400 mt-1">
-                  PDF, DOCX, PPT, PPTX, XLSX, XLS, PNG, JPEG, DWG (max 100 MB each).
+                  PDF, DOCX, PPT, PPTX, XLSX, XLS, PNG, JPEG, DWG, SKP (max 100 MB each).
                 </p>
               </div>
 
