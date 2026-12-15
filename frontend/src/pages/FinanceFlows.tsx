@@ -5,9 +5,16 @@
  */
 import { Fragment, useEffect, useMemo, useState } from "react";
 import api from "../services/api";
+import { openFilePopup } from "../components/FilePopup";
 import { formatDate } from "../utils/date";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
 import type { Req } from "./FinanceApprovalsPage";
+
+/* ---------------------------------------------------------------- attachments */
+
+function FileLink({ path, name, className }: { path: string; name: string; className?: string }) {
+  return <button type="button" onClick={() => openFilePopup(path, name)} title={name} className={className ?? "px-1"}>📎</button>;
+}
 
 /* ---------------------------------------------------------------- types */
 
@@ -196,7 +203,7 @@ export function InflowTab({ data, reqs, admin, addOpen, setAddOpen, onChanged, o
                 {combined && <td />}
                 {!filtersOn && <td className="px-3 py-2 text-right whitespace-nowrap">{num(r.bal)}</td>}
                 <td className="px-3 py-2 whitespace-nowrap text-right">
-                  {r.rc.attachmentName && <a href={`/api/finance-approvals/receipts/${r.rc.id}/attachment`} target="_blank" rel="noreferrer" title={r.rc.attachmentName} className="px-1">📎</a>}
+                  {r.rc.attachmentName && <FileLink path={`/finance-approvals/receipts/${r.rc.id}/attachment`} name={r.rc.attachmentName} />}
                   <button onClick={() => setEdit(r.rc!)} title="Edit" className="px-1 text-gray-500 hover:text-blue-700">✎</button>
                   {admin && <button onClick={() => void remove(r.rc!)} title="Remove (admin)" className="px-1 text-gray-400 hover:text-red-600">🗑</button>}
                 </td>
@@ -557,7 +564,7 @@ export function InvoicesTab({ data, vendorTypes, vendors, canEdit, full, project
                   {i.requests.length > 0 && <div className="mt-1 flex flex-wrap gap-1">{i.requests.map((r) => <button key={r.requestId + "-" + r.amount} onClick={() => onOpenReq(r.requestId)} className="text-[11px] text-blue-700 underline">{r.requestNo}</button>)}</div>}
                   {i.cancelled && i.cancelReason && <div className="text-[11px] text-gray-500">{i.cancelReason}</div>}</td>
                 <td className="px-3 py-2 whitespace-nowrap text-right">
-                  {i.attachmentName && <a href={`/api/finance-approvals/invoices/${i.id}/attachment`} target="_blank" rel="noreferrer" title={i.attachmentName} className="px-1">📎</a>}
+                  {i.attachmentName && <FileLink path={`/finance-approvals/invoices/${i.id}/attachment`} name={i.attachmentName} />}
                   {canEdit && !i.cancelled && <button onClick={() => setEdit(i)} title="Edit" className="px-1 text-gray-500 hover:text-blue-700">✎</button>}
                   {canEdit && !i.cancelled && i.paid === 0 && i.inRequest === 0 && <button onClick={() => void cancel(i)} title="Cancel invoice" className="px-1 text-gray-400 hover:text-red-600">✕</button>}
                 </td>
@@ -769,7 +776,7 @@ export function VendorPendingBox({ vendor, data, picked, setPicked, advance, set
               {open.map((i) => (
                 <tr key={i.id} className={i.free <= 0.004 ? "text-gray-400" : ""}>
                   <td className="p-2"><input type="checkbox" checked={picked.includes(i.id)} disabled={i.free <= 0.004 && !picked.includes(i.id)} onChange={() => toggle(i)} title={i.free <= 0.004 ? "Already fully in a request" : ""} /></td>
-                  <td className="p-2 font-semibold">{i.invoiceNo}{i.attachmentName && <a href={`/api/finance-approvals/invoices/${i.id}/attachment`} target="_blank" rel="noreferrer" className="ml-1">📎</a>}</td>
+                  <td className="p-2 font-semibold">{i.invoiceNo}{i.attachmentName && <FileLink path={`/finance-approvals/invoices/${i.id}/attachment`} name={i.attachmentName} className="ml-1" />}</td>
                   <td className="p-2 whitespace-nowrap">{formatDate(i.invoiceDate)}</td><td className="p-2 text-right">{num(i.amount)}</td><td className="p-2 text-right">{num(i.paid)}</td>
                   <td className="p-2 text-right text-amber-600">{i.inRequest ? num(i.inRequest) : "—"}</td><td className="p-2 text-right font-semibold text-red-600">{num(i.balance)}</td>
                 </tr>

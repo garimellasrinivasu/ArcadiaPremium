@@ -12,6 +12,9 @@ const api = axios.create({
 
 // Attach JWT token to every request
 api.interceptors.request.use((config) => {
+  // File uploads: drop the JSON default so the browser sends multipart/form-data with its boundary.
+  // (With "application/json" axios turns FormData into JSON and the server answers 415 Unsupported Media Type.)
+  if (typeof FormData !== "undefined" && config.data instanceof FormData) config.headers.delete("Content-Type");
   const token = sessionStorage.getItem("token");
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

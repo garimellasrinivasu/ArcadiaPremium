@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import api from "../services/api";
+import { openFilePopup } from "../components/FilePopup";
 import { formatDate, formatDateTime } from "../utils/date";
 import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
@@ -1326,17 +1327,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
     void act(async () => (await api.post<Req>(`/finance-approvals/${r.id}/decision`, { decision, remarks })).data,
       decision === "APPROVED" ? "Your approval is recorded" : decision === "REJECTED" ? "Rejected" : "Question sent");
   };
-  const openAttachment = async () => {
-    try {
-      const res = await api.get(`/finance-approvals/${r.id}/attachment`, { responseType: "blob" });
-      const url = URL.createObjectURL(res.data as Blob);
-      const a = document.createElement("a");
-      a.href = url; a.target = "_blank"; a.rel = "noopener";
-      if (!/\.(pdf|jpe?g|png|webp)$/i.test(r.attachmentName || "")) a.download = r.attachmentName || "attachment";
-      document.body.appendChild(a); a.click(); a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (e) { onError(errOf(e)); }
-  };
+  const openAttachment = () => openFilePopup(`/finance-approvals/${r.id}/attachment`, r.attachmentName || "attachment");
   const upload = async (file: File) => {
     if (file.size > 15 * 1024 * 1024) { onError("The attachment is larger than 15 MB"); return; }
     const fd = new FormData(); fd.append("file", file);
