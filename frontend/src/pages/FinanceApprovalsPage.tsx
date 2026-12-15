@@ -35,7 +35,8 @@ interface Vendor { name: string; vendorType: string | null }
 interface TypeRow { id: number; name: string; active: boolean; used: number; locked: boolean }
 type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup" | "types" | "inv" | "bal" | "vendors";
 /** Arcadia Financials: InFlow (money received), OutFlow (the payment requests) and Reports */
-type Area = "in" | "out" | "rep";
+type Area = "in" | "out" | "ven" | "rep";
+const VENDOR_TABS: Tab[] = ["vendors", "inv", "bal"];
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -152,6 +153,13 @@ export default function FinanceApprovalsPage() {
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { api.get<{ id: number; name: string }[]>("/projects/active").then((r) => setProjects(r.data.map((p) => p.name))).catch(() => {}); }, []);
   const raise = () => { setArea("out"); setTab("raise"); };
+  // vendor pages live under their own 🏢 Vendors area; jumping to one (e.g. a vendor statement) switches the area too
+  const goTab = (t: Tab) => { if (VENDOR_TABS.includes(t)) setArea("ven"); setTab(t); };
+  const pickArea = (k: Area) => {
+    setArea(k);
+    if (k === "ven") setTab((t) => (VENDOR_TABS.includes(t) ? t : "vendors"));
+    else setTab((t) => (t === "raise" || VENDOR_TABS.includes(t) ? homeTab : t));
+  };
   // the sub-tab Finance OutFlow opens on (never straight into Raise a Request)
   const homeTab: Tab = !me?.seesAll ? "all" : me.partnerUserId != null ? "mine" : me.accounts ? "pay" : "dash";
 
@@ -180,10 +188,13 @@ export default function FinanceApprovalsPage() {
     ...(me.seesAll ? [["pay", "💰 Payments", toPay.length] as [Tab, string, number | null]] : []),
     ["all", me.seesAll ? "📋 All Requests" : "📋 My Requests", null],
     ...(me.seesAll ? [["log", "📚 Approved Log", null], ["reports", "📅 Weekly / Monthly", null]] as [Tab, string, number | null][] : []),
-    ["vendors", "🏢 Vendors", null], ["inv", "🧾 Vendor Invoices", null], ["bal", "📒 Vendor Balances", null],
+    ["vendors", "📇 Vendor List", null], ["inv", "🧾 Vendor Invoices", null], ["bal", "📒 Vendor Balances", null],
     ...(me.canManageTypes ? [["types", "🏷 Types", null] as [Tab, string, number | null]] : []),
     ...(me.admin ? [["setup", "⚙ Approvers", null] as [Tab, string, number | null]] : []),
   ];
+
+  // with the area bar (seesAll) vendor pages show only under 🏢 Vendors; without it everything stays in one row
+  const shownTabs = !me.seesAll ? tabs : tabs.filter(([k]) => (area === "ven") === VENDOR_TABS.includes(k));
 
   return (
     <div className="space-y-3 sm:space-y-4 max-w-7xl pb-24 sm:pb-0">
@@ -204,8 +215,8 @@ export default function FinanceApprovalsPage() {
       {me.seesAll && (
         <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto [scrollbar-width:none]">
           <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max">
-            {([["in", "⬇ Finance InFlow", null], ["out", "⬆ Finance OutFlow", waitingForMe.length || null], ["rep", "📊 Reports", null]] as [Area, string, number | null][]).map(([k, l, n]) => (
-              <button key={k} onClick={() => { setArea(k); setTab((t) => (t === "raise" ? homeTab : t)); }} className={`px-4 py-2 text-sm font-semibold rounded-lg whitespace-nowrap ${area === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
+            {([["in", "⬇ Finance InFlow", null], ["out", "⬆ Finance OutFlow", waitingForMe.length || null], ["ven", "🏢 Vendors", null], ["rep", "📊 Reports", null]] as [Area, string, number | null][]).map(([k, l, n]) => (
+              <button key={k} onClick={() => pickArea(k)} className={`px-4 py-2 text-sm font-semibold rounded-lg whitespace-nowrap ${area === k ? "bg-blue-600 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
                 {l}{n ? <span className={`ml-1.5 ${chip} ${area === k ? "bg-white/25 text-white" : "bg-red-100 text-red-700"}`}>{n}</span> : null}</button>
             ))}
           </div>
@@ -214,10 +225,10 @@ export default function FinanceApprovalsPage() {
       {area === "in" && me.seesAll && rcpt && <InflowTab data={rcpt} reqs={reqs} admin={me.admin} addOpen={addReceipt} setAddOpen={setAddReceipt} onChanged={load} onError={setError} flash={flash} />}
       {area === "rep" && me.seesAll && rcpt && <ReportsTab reqs={reqs} receipts={rcpt.receipts} inv={inv} onError={setError} />}
 
-      {area === "out" && <>
+      {(area === "out" || area === "ven") && <>
       <div className="-mx-3 px-3 sm:mx-0 sm:px-0 overflow-x-auto [scrollbar-width:none]">
       <div className="flex gap-1 bg-white rounded-xl p-1 shadow-sm w-max">
-        {tabs.map(([k, l, n]) => (
+        {shownTabs.map(([k, l, n]) => (
           <button key={k} onClick={() => setTab(k)} className={`px-3 py-2 sm:py-1.5 text-sm rounded-lg whitespace-nowrap ${tab === k ? "bg-gray-800 text-white" : "text-gray-700 hover:bg-gray-100"}`}>
             {l}{n != null && n > 0 && <span className={`ml-1.5 ${chip} ${tab === k ? "bg-white/25 text-white" : k === "mine" ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"}`}>{n}</span>}
           </button>
@@ -233,7 +244,7 @@ export default function FinanceApprovalsPage() {
       {tab === "pay" && me.seesAll && <PaymentsTab reqs={toPay} rejected={reqs.filter((r) => r.status === "REJECTED" && r.balance > 0.004)} canPay={me.canPay} onOpen={openDetail} onPay={setPayFor} />}
       {tab === "log" && me.seesAll && <ApprovedLog reqs={reqs.filter((r) => r.status === "APPROVED")} onOpen={openDetail} />}
       {tab === "reports" && me.seesAll && <Reports reqs={reqs} partners={partners} />}
-      {tab === "raise" && <RaiseForm me={me} inv={inv} onShowStatement={(v) => { setStmtVendor(v); setTab("bal"); }} onCancel={() => setTab("all")} onError={setError} onTypesChanged={load}
+      {tab === "raise" && <RaiseForm me={me} inv={inv} onShowStatement={(v) => { setStmtVendor(v); goTab("bal"); }} onCancel={() => setTab("all")} onError={setError} onTypesChanged={load}
         onCreated={async (r) => {
           const wa = whatsAppSummary(r.whatsApp);
           flash(`${r.requestNo} sent to all partners for approval` + (wa ? "\n" + wa : ""), wa ? 12000 : 3000);
@@ -243,7 +254,7 @@ export default function FinanceApprovalsPage() {
       {tab === "types" && me.canManageTypes && <TypesSetup onChanged={load} onError={setError} />}
       {tab === "setup" && me.admin && <MembersSetup me={me} onSaved={async () => { flash("Approvers saved"); await load(); }} onError={setError} />}
       {tab === "vendors" && <VendorsTab rows={vendorRows} inv={inv} vendorTypes={me.vendorTypes || []} full={me.seesAll} canEdit={me.seesAll}
-        onChanged={load} onShowStatement={(v) => { setStmtVendor(v); setTab("bal"); }} onError={setError} flash={flash} />}
+        onChanged={load} onShowStatement={(v) => { setStmtVendor(v); goTab("bal"); }} onError={setError} flash={flash} />}
       {tab === "inv" && inv && <InvoicesTab data={inv} vendorTypes={me.vendorTypes || []} vendors={me.vendors || []} canEdit={me.seesAll} full={me.seesAll} projects={projects}
         onChanged={load} onOpenReq={openDetail} onError={setError} flash={flash} />}
       {tab === "bal" && inv && <VendorBalancesTab key={stmtVendor} data={inv} start={stmtVendor} onOpenReq={openDetail} onError={setError} />}
@@ -1586,6 +1597,8 @@ function MembersSetup({ me, onSaved, onError }: { me: Me; onSaved: () => Promise
   );
 }
 
+const MIN_TABLE_H = 470;   // header + ~7 request rows + footer
+
 /** Desktop table box that ends at the bottom of the screen, with its own vertical and horizontal scroll bars always visible. */
 function FitTable({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -1597,7 +1610,8 @@ function FitTable({ children }: { children: ReactNode }) {
       // whatever sits below the box (page padding, footer) so the page itself does not need to scroll
       const below = Math.max(0, document.documentElement.scrollHeight - (top + el.offsetHeight));
       // the box ends at the bottom of the screen: its horizontal scroll bar is always in view, only the table scrolls
-      const next = Math.max(240, Math.round(window.innerHeight - top - Math.min(below, 48) - 8));
+      // …but never shorter than about 7 rows: on a small screen the page scrolls a little instead of squeezing the table
+      const next = Math.max(MIN_TABLE_H, Math.round(window.innerHeight - top - Math.min(below, 48) - 8));
       setH((h0) => (h0 === next ? h0 : next));
     };
     fit();
