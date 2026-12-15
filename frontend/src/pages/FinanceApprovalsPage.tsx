@@ -268,7 +268,7 @@ export default function FinanceApprovalsPage() {
 /* ---------------------------------------------------------------- dashboard */
 
 function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]; onOpen: (id: number) => void }) {
-  const [period, setPeriod] = useState<"week" | "month" | "year" | "all">("month");
+  const [period, setPeriod] = useState<"week" | "month" | "year" | "all">("all");
   const [project, setProject] = useState("");
   const today = todayIso();
   const from = period === "week" ? mondayOf(today) : period === "month" ? today.slice(0, 8) + "01" : period === "year" ? today.slice(0, 5) + "01-01" : "0000";
@@ -334,7 +334,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
         )}
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-7 gap-3">
-        {tile("Raised", inPeriod.length, inr(sum(inPeriod)))}
+        {tile(`Raised${period === "all" ? "" : period === "week" ? " this week" : period === "month" ? " this month" : " this year"}`, inPeriod.length, inr(sum(inPeriod)))}
         {tile(`Fully approved (${total}/${total})`, approved.length, inr(sum(approved)), "text-green-700")}
         {tile("Pending approval (now)", pending.length, `${inr(sum(pending))}${old.length ? ` · ${old.length} older than 3 days` : ""}`, "text-amber-600", "ring-2 ring-amber-300")}
         {tile("Rejected · do not pay", rejected.length, `${inr(sum(rejected))} (${rejPaid.length} paid)`, "text-red-600")}

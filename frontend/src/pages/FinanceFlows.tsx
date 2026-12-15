@@ -89,6 +89,10 @@ export function BalanceStrip({ reqs, receipts }: { reqs: Req[]; receipts: Receip
   const open = reqs.filter((r) => r.status === "PENDING" || r.status === "QUERY");
   const waiting = open.reduce((s, r) => s + Math.max(0, r.balance), 0);
   const avail = received - out;
+  // how the raised total splits: OutFlow + still waiting + rejected and never paid = raised (cancelled left out)
+  const live = reqs.filter((r) => !isCancelledReq(r));
+  const raised = live.reduce((s, r) => s + r.amount, 0);
+  const rejectedUnpaid = live.filter((r) => r.status === "REJECTED").reduce((s, r) => s + Math.max(0, r.balance), 0);
   const box = "bg-white rounded-xl shadow-sm p-3 sm:p-4 border-l-4";
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
@@ -97,7 +101,8 @@ export function BalanceStrip({ reqs, receipts }: { reqs: Req[]; receipts: Receip
         <div className="text-[11px] text-gray-500">{opening ? `incl. opening balance ${inr(opening)}` : `${receipts.length} receipt(s)`}</div></div>
       <div className={`${box} border-red-500`}><div className="text-xs text-gray-500">OutFlow (approved 2 of 2, or paid)</div>
         <div className="text-lg sm:text-2xl font-bold text-red-600">{inr(out)}</div>
-        <div className="text-[11px] text-gray-500">{inr(paid)} paid · {inr(approvedUnpaid)} approved, not yet paid</div></div>
+        <div className="text-[11px] text-gray-500">{inr(paid)} paid · {inr(approvedUnpaid)} approved, not yet paid</div>
+        <div className="text-[11px] text-gray-500 mt-1 border-t pt-1" title="Cancelled requests are left out">Raised {inr(raised)} ({live.length}) = OutFlow + {inr(waiting)} waiting{rejectedUnpaid > 0.004 ? ` + ${inr(rejectedUnpaid)} rejected` : ""}</div></div>
       <div className={`${box} border-blue-600 ring-2 ring-blue-100`}><div className="text-xs text-gray-500">Available Balance</div>
         <div className={`text-lg sm:text-2xl font-bold ${avail < 0 ? "text-red-600" : "text-blue-700"}`}>{inr(avail)}</div>
         <div className="text-[11px] text-gray-500">= Received − OutFlow</div></div>
@@ -415,28 +420,40 @@ export function ReportsTab({ reqs, receipts, inv, onError }: { reqs: Req[]; rece
         {tile("Net for period", (received - out >= 0 ? "▲ " : "▼ ") + inr(Math.abs(received - out)), received - out >= 0 ? "text-green-700" : "text-red-600")}
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-3">
-        <div className="bg-white rounded-xl shadow-sm p-4 text-sm space-y-2">
-          <h3 className="font-semibold">⬇ Received — by category</h3>
-          {bars(byCat, "bg-green-600", "Nothing received in this period")}
-          <h4 className="font-semibold pt-2">Received from</h4>
-          <div className="overflow-x-auto"><table className="w-full"><tbody className="divide-y">
-            {byPayer.map((x) => <tr key={x.k}><td className="py-1">{x.k}</td><td className="text-right text-gray-500">{x.n}</td><td className="text-right font-semibold whitespace-nowrap pl-2">{inr(x.amt)}</td></tr>)}
-            {!byPayer.length && <tr><td className="py-1 text-gray-400">—</td></tr>}
-          </tbody></table></div>
+      {/* Received on the left; Went out and Paid to whom stacked on the right. Each panel scrolls on its own, both ways. */}
+      <div className="grid lg:grid-cols-2 gap-3 lg:h-[36rem]">
+        <div className="bg-white rounded-xl shadow-sm text-sm flex flex-col min-h-0 h-[28rem] lg:h-auto">
+          <h3 className="font-semibold px-4 pt-3 pb-2 border-b">⬇ Received — by category</h3>
+          <div className="flex-1 min-h-0 overflow-auto px-4 py-2">
+            <div className="min-w-[26rem] space-y-2">
+              {bars(byCat, "bg-green-600", "Nothing received in this period")}
+              <h4 className="font-semibold pt-2">Received from</h4>
+              <table className="w-full"><tbody className="divide-y">
+                {byPayer.map((x) => <tr key={x.k}><td className="py-1 whitespace-nowrap pr-3">{x.k}</td><td className="text-right text-gray-500">{x.n}</td><td className="text-right font-semibold whitespace-nowrap pl-3">{inr(x.amt)}</td></tr>)}
+                {!byPayer.length && <tr><td className="py-1 text-gray-400">—</td></tr>}
+              </tbody></table>
+            </div>
+          </div>
         </div>
-        <div className="bg-white rounded-xl shadow-sm p-4 text-sm space-y-2">
-          <h3 className="font-semibold">⬆ Went out — by vendor type</h3>
-          {bars(byVType, "bg-red-500", "Nothing went out in this period")}
-          <h4 className="font-semibold pt-2">Paid to whom</h4>
-          <div className="overflow-x-auto"><table className="w-full">
-            <thead className="text-xs text-gray-500"><tr><th className="text-left font-medium">Vendor / company</th><th className="text-right font-medium">OutFlow</th><th className="text-right font-medium">Paid</th><th className="text-right font-medium">Invoices pending now</th></tr></thead>
-            <tbody className="divide-y">
-              {vendorsOut.map((v) => { const pend = pendingOf(v.name); return (
-                <tr key={v.name}><td className="py-1">{v.name}<div className="text-[11px] text-gray-500">{v.type}</div></td><td className="text-right whitespace-nowrap">{num(v.out)}</td>
-                  <td className="text-right whitespace-nowrap text-green-700">{num(v.paid)}</td><td className={`text-right whitespace-nowrap font-semibold ${pend ? "text-amber-600" : "text-gray-400"}`}>{pend ? num(pend) : "—"}</td></tr>); })}
-              {!vendorsOut.length && <tr><td className="py-1 text-gray-400">—</td></tr>}
-            </tbody></table></div>
+        <div className="flex flex-col gap-3 min-h-0">
+          <div className="bg-white rounded-xl shadow-sm text-sm flex flex-col min-h-0 h-[17rem] lg:h-auto lg:flex-1">
+            <h3 className="font-semibold px-4 pt-3 pb-2 border-b">⬆ Went out — by vendor type</h3>
+            <div className="flex-1 min-h-0 overflow-auto px-4 py-2"><div className="min-w-[26rem] space-y-2">{bars(byVType, "bg-red-500", "Nothing went out in this period")}</div></div>
+          </div>
+          <div className="bg-white rounded-xl shadow-sm text-sm flex flex-col min-h-0 h-[17rem] lg:h-auto lg:flex-1">
+            <h3 className="font-semibold px-4 pt-3 pb-2 border-b">💸 Paid to whom</h3>
+            <div className="flex-1 min-h-0 overflow-auto px-4 pb-2">
+              <table className="w-full min-w-[30rem]">
+                <thead className="text-xs text-gray-500 sticky top-0 bg-white"><tr><th className="text-left font-medium py-1.5">Vendor / company</th><th className="text-right font-medium">OutFlow</th><th className="text-right font-medium">Paid</th><th className="text-right font-medium">Invoices pending now</th></tr></thead>
+                <tbody className="divide-y">
+                  {vendorsOut.map((v) => { const pend = pendingOf(v.name); return (
+                    <tr key={v.name}><td className="py-1 whitespace-nowrap pr-3">{v.name}<div className="text-[11px] text-gray-500">{v.type}</div></td><td className="text-right whitespace-nowrap pl-2">{num(v.out)}</td>
+                      <td className="text-right whitespace-nowrap text-green-700 pl-2">{num(v.paid)}</td><td className={`text-right whitespace-nowrap font-semibold pl-2 ${pend ? "text-amber-600" : "text-gray-400"}`}>{pend ? num(pend) : "—"}</td></tr>); })}
+                  {!vendorsOut.length && <tr><td className="py-1 text-gray-400">—</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </div>
 
