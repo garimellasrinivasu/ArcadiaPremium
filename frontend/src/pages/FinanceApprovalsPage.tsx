@@ -14,6 +14,7 @@ export interface Payment {
 }
 export interface Req {
   id: number; requestNo: string; projectName: string | null; toProjectName: string | null; type: string; typeNotes: string | null; paidTo: string; amount: number;
+  vendorType?: string | null; billRemarks?: string | null;
   paymentMode: string | null; neededBy: string | null; purpose: string; urgent: boolean;
   raisedByEmail: string; raisedByName: string; raisedAt: string; status: string;
   fullyApprovedAt: string | null; closedAt: string | null; attachmentName: string | null;
@@ -25,8 +26,9 @@ export interface Req {
 export interface Member { id?: number; userId: number; displayName: string; role: "PARTNER" | "ACCOUNTS"; email?: string | null }
 interface Me {
   admin: boolean; partnerUserId: number | null; accounts: boolean; seesAll: boolean; canPay: boolean; email: string;
-  types: string[]; modes: string[]; members: Member[]; canManageTypes: boolean;
+  types: string[]; modes: string[]; members: Member[]; canManageTypes: boolean; vendorTypes?: string[]; vendors?: Vendor[];
 }
+interface Vendor { name: string; vendorType: string | null }
 interface TypeRow { id: number; name: string; active: boolean; used: number; locked: boolean }
 type Tab = "dash" | "mine" | "pay" | "all" | "log" | "reports" | "raise" | "setup" | "types";
 
@@ -387,7 +389,7 @@ function Dashboard({ reqs, partners, onOpen }: { reqs: Req[]; partners: Member[]
 function requestRows(rs: Req[]) {
   return rs.map((r) => ({
     "Request": r.requestNo, "Raised on": formatDate(r.raisedAt), "Raised by": r.raisedByName, "From project": r.projectName || "", "To project": toProj(r),
-    "Type": r.type, "Other – reason": r.typeNotes || "", "Paid to": r.paidTo, "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
+    "Payment type": r.type, "Other – reason": r.typeNotes || "", "Vendor type": r.vendorType || "", "Vendor / company": r.paidTo, "No bill – remarks": r.billRemarks || "", "Purpose": r.purpose, "Amount (₹)": r.amount, "Urgent": r.urgent ? "Yes" : "",
     "Needed by": formatDate(r.neededBy), "Approval": STATUS_LABEL[r.status] || r.status,
     ...Object.fromEntries(r.approvals.map((a) => [a.partnerName, a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`])),
     "Pending with": pendingWith(r).map((a) => a.partnerName).join(", "),
@@ -677,7 +679,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <td className="px-3 py-2 font-semibold whitespace-nowrap">{r.requestNo}{r.urgent && <span className={`ml-1 ${chip} bg-red-100 text-red-700`}>Urgent</span>}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.raisedAt)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{r.raisedByName}</td>
-                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{typeText(r)}</div><div>{r.paidTo}</div></td>
+                <td className="px-3 py-2 min-w-[180px]"><div className="text-xs text-gray-500">{typeText(r)}{r.vendorType && ` · ${r.vendorType}`}</div><div>{r.paidTo}</div></td>
                 <td className="px-3 py-2 min-w-[140px]"><div>{toProj(r) || "—"}</div>{r.projectName && r.projectName !== toProj(r) && <div className="text-[11px] text-gray-400">from {r.projectName}</div>}</td>
                 <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">{inr(r.amount)}</td>
                 <td className="px-3 py-2 whitespace-nowrap"><Avatars r={r} /></td>
@@ -1072,9 +1074,47 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
     setAddingType(false);
   };
   const [projects, setProjects] = useState<{ id: number; name: string }[]>([]);
-  const [f, setF] = useState({ projectName: "", toProjectName: "", type: me.types[0], typeNotes: "", paidTo: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", urgent: false });
+  const [f, setF] = useState({ projectName: "", toProjectName: "", type: me.types[0], typeNotes: "", paidTo: "", vendorType: "", amount: "", paymentMode: me.modes[0], neededBy: "", purpose: "", billRemarks: "", urgent: false });
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  // vendor type / vendor lists, with "+ Add new …" (saved at once, so everyone sees them next time)
+  const [vTypes, setVTypes] = useState<string[]>(me.vendorTypes || []);
+  const [vendors, setVendors] = useState<Vendor[]>(me.vendors || []);
+  const [newVT, setNewVT] = useState<string | null>(null);
+  const [newV, setNewV] = useState<string | null>(null);
+  const [addingV, setAddingV] = useState(false);
+  const shownVendors = f.vendorType ? vendors.filter((v) => !v.vendorType || v.vendorType === f.vendorType) : vendors;
+  const addVendorOption = async (kind: "VENDOR_TYPE" | "VENDOR", name: string) => {
+    if (!name.trim()) return;
+    setAddingV(true); setErr("");
+    try {
+      const r = (await api.post<{ added: string; vendorTypes: string[]; vendors: Vendor[] }>("/finance-approvals/vendor-options", { kind, name, vendorType: f.vendorType || null })).data;
+      setVTypes(r.vendorTypes); setVendors(r.vendors);
+      if (kind === "VENDOR_TYPE") { setF((x) => ({ ...x, vendorType: r.added, paidTo: "" })); setNewVT(null); }
+      else { set("paidTo", r.added); setNewV(null); }
+    } catch (e) { setErr(errOf(e)); }
+    setAddingV(false);
+  };
+  const pickVendorType = (v: string) => {
+    if (v === "__new__") { setNewVT(""); return; }
+    setNewVT(null);
+    // keep the vendor only if it fits the new type
+    setF((x) => ({ ...x, vendorType: v, paidTo: vendors.some((o) => o.name === x.paidTo && (!o.vendorType || o.vendorType === v)) ? x.paidTo : "" }));
+  };
+  const pickVendor = (v: string) => {
+    if (v === "__new__") { if (!f.vendorType) { setErr("Choose the vendor type first"); return; } setNewV(""); return; }
+    setNewV(null);
+    const t = vendors.find((o) => o.name === v)?.vendorType;
+    setF((x) => ({ ...x, paidTo: v, vendorType: x.vendorType || t || "" }));
+  };
+  const addRow = (val: string, setVal: (s: string) => void, onAdd: () => void, onClose: () => void, ph: string, max: number) => (
+    <span className="flex gap-2 pt-1">
+      <input autoFocus value={val} onChange={(e) => setVal(e.target.value)} maxLength={max} placeholder={ph}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onAdd(); } }} className={inp} />
+      <button type="button" onClick={onAdd} disabled={addingV || !val.trim()} className="px-3 rounded-lg bg-blue-600 text-white text-sm font-semibold disabled:opacity-50">{addingV ? "…" : "Add"}</button>
+      <button type="button" onClick={onClose} className="px-2 text-gray-500 text-sm">✕</button>
+    </span>
+  );
   const [err, setErr] = useState("");
   // Arcadia is the default project; any other can still be chosen
   useEffect(() => {
@@ -1089,14 +1129,16 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
   const submit = async () => {
     setErr("");
     if (!f.toProjectName) return setErr("Choose the project the money is spent on (To project)");
-    if (!f.paidTo.trim()) return setErr("Enter who is being paid");
+    if (f.type === "Other" && !f.typeNotes.trim()) return setErr("Payment type is \"Other\": please write the reason in the notes box");
+    if (!f.vendorType.trim()) return setErr("Choose the vendor type (Iron / Steel, Cement, Labour, Sub Contractor …)");
+    if (!f.paidTo.trim()) return setErr("Enter the vendor name / company name");
     if (!(amt > 0)) return setErr("Enter an amount greater than 0");
-    if (f.type === "Other" && !f.typeNotes.trim()) return setErr("Type is \"Other\": please write the reason in the notes box");
     if (!f.purpose.trim()) return setErr("Enter the purpose");
+    if (!file && !f.billRemarks.trim()) return setErr("No bill attached: please enter the remarks (or attach the bill)");
     if (file && file.size > 15 * 1024 * 1024) return setErr("The attachment is larger than 15 MB");
     setSaving(true);
     try {
-      let r = (await api.post<Req>("/finance-approvals", { ...f, typeNotes: f.type === "Other" ? f.typeNotes : null, amount: amt, neededBy: f.neededBy || null })).data;
+      let r = (await api.post<Req>("/finance-approvals", { ...f, typeNotes: f.type === "Other" ? f.typeNotes : null, amount: amt, neededBy: f.neededBy || null, withBill: !!file, billRemarks: file ? null : f.billRemarks })).data;
       if (file) {
         const fd = new FormData(); fd.append("file", file);
         try { r = (await api.post<Req>(`/finance-approvals/${r.id}/attachment`, fd)).data; }
@@ -1116,7 +1158,7 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
             <select value={f.projectName} onChange={(e) => set("projectName", e.target.value)} className={inp}><option value="">—</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
           <label className="space-y-1"><span className="text-xs text-gray-500">To project (money is spent on) *</span>
             <select value={f.toProjectName} onChange={(e) => set("toProjectName", e.target.value)} className={`${inp} ${f.toProjectName && f.toProjectName !== f.projectName ? "border-teal-500 bg-teal-50/40" : ""}`}><option value="">— choose —</option>{projects.map((p) => <option key={p.id}>{p.name}</option>)}</select></label>
-          <label className="space-y-1"><span className="text-xs text-gray-500">Type *</span>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Payment type *</span>
             <select value={newType !== null ? "__new__" : f.type} onChange={(e) => { if (e.target.value === "__new__") setNewType(""); else { setNewType(null); set("type", e.target.value); } }} className={inp}>
               {me.types.map((t) => <option key={t}>{t}</option>)}
               {me.canManageTypes && <option value="__new__">+ Add new type…</option>}
@@ -1129,11 +1171,24 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
                 <button type="button" onClick={() => setNewType(null)} className="px-2 text-gray-500 text-sm">✕</button>
               </span>
             )}</label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Vendor type *</span>
+            <select value={newVT !== null ? "__new__" : f.vendorType} onChange={(e) => pickVendorType(e.target.value)} className={inp}>
+              <option value="">— choose —</option>
+              {vTypes.map((v) => <option key={v}>{v}</option>)}
+              <option value="__new__">+ Add new vendor type…</option>
+            </select>
+            {newVT !== null && addRow(newVT, setNewVT, () => void addVendorOption("VENDOR_TYPE", newVT), () => setNewVT(null), "New vendor type, e.g. Glass / Aluminium", 60)}</label>
           {f.type === "Other" && (
             <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Notes: reason for "Other" *</span>
               <textarea rows={2} value={f.typeNotes} onChange={(e) => set("typeNotes", e.target.value)} maxLength={1000} placeholder="What is this payment for, and why it doesn't fit the other types" className={`${inp} border-amber-400 bg-amber-50/40`} /></label>
           )}
-          <label className="space-y-1"><span className="text-xs text-gray-500">Paid to *</span><input value={f.paidTo} onChange={(e) => set("paidTo", e.target.value)} maxLength={200} placeholder="Vendor / person" className={inp} /></label>
+          <label className="space-y-1"><span className="text-xs text-gray-500">Vendor name / Company name *</span>
+            <select value={newV !== null ? "__new__" : f.paidTo} onChange={(e) => pickVendor(e.target.value)} className={inp}>
+              <option value="">{f.vendorType ? `— choose (${shownVendors.length} for ${f.vendorType}) —` : "— choose —"}</option>
+              {shownVendors.map((v) => <option key={v.name} value={v.name}>{v.name}{!f.vendorType && v.vendorType ? ` (${v.vendorType})` : ""}</option>)}
+              <option value="__new__">+ Add new vendor / company…</option>
+            </select>
+            {newV !== null && addRow(newV, setNewV, () => void addVendorOption("VENDOR", newV), () => setNewV(null), `New ${f.vendorType} vendor / company name`, 200)}</label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Amount (₹) *</span><input inputMode="decimal" value={f.amount} onChange={(e) => set("amount", e.target.value)} placeholder="0" className={inp} />
             {amt > 0 && <span className="text-xs text-gray-500">{inr(amt)}</span>}</label>
           <label className="space-y-1"><span className="text-xs text-gray-500">Payment mode</span>
@@ -1147,8 +1202,12 @@ function RaiseForm({ me, onCancel, onCreated, onError, onTypesChanged }: {
           </div>
           <label className="sm:col-span-2 border-2 border-dashed rounded-lg p-4 text-center text-gray-500 cursor-pointer hover:bg-gray-50">
             <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => setFile(e.target.files?.[0] || null)} />
-            {file ? <>📎 {file.name} <button type="button" onClick={(e) => { e.preventDefault(); setFile(null); }} className="ml-2 text-red-600 text-xs">remove</button></> : "📎 Attach bill, quotation or proof (PDF / photo / Excel / Word, up to 15 MB) — optional"}
+            {file ? <>📎 {file.name} <button type="button" onClick={(e) => { e.preventDefault(); setFile(null); }} className="ml-2 text-red-600 text-xs">remove</button></> : "📎 Attach bill, quotation or proof (PDF / photo / Excel / Word, up to 15 MB)"}
           </label>
+          {!file && (
+            <label className="space-y-1 sm:col-span-2"><span className="text-xs text-gray-500">Remarks: no bill attached *</span>
+              <textarea rows={2} value={f.billRemarks} onChange={(e) => set("billRemarks", e.target.value)} maxLength={2000} placeholder="Why there is no bill yet, and what backs this payment (e.g. bill to follow, advance against PO no …)" className={`${inp} border-amber-400 bg-amber-50/40`} /></label>
+          )}
         </div>
         {err && <div className="p-2 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">{err}</div>}
         <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2"><button onClick={onCancel} className="px-4 py-3 sm:py-2 text-sm rounded-lg border">Cancel</button>
@@ -1240,7 +1299,7 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
         <div className="flex items-start gap-2">
           <div className="mr-auto min-w-0">
             <div className="text-xs text-gray-500">{r.requestNo} · raised {formatDateTime(r.raisedAt)} by {r.raisedByName}</div>
-            <h2 className="text-lg font-bold break-words">{r.paidTo}</h2>
+            <h2 className="text-lg font-bold break-words">{r.paidTo}{r.vendorType && <span className={`ml-2 align-middle ${chip} bg-slate-100 text-slate-700`}>{r.vendorType}</span>}</h2>
             <div className="text-sm text-gray-500 break-words">{typeText(r)} · {r.purpose}</div>
           </div>
           <div className="text-right"><div className="text-xl sm:text-2xl font-bold whitespace-nowrap">{inr(r.amount)}</div>
@@ -1315,11 +1374,12 @@ function DetailModal({ r, me, onClose, onPay, onChanged, onError }: {
           <div>
             <h3 className="font-semibold mb-1">Details</h3>
             <dl className="grid grid-cols-3 gap-y-1">
-              {([["From project", r.projectName || "—"], ["To project", toProj(r) || "—"], ...(r.typeNotes ? [["Reason (Other)", r.typeNotes]] : []), ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
+              {([["From project", r.projectName || "—"], ["To project", toProj(r) || "—"], ["Payment type", r.type], ["Vendor type", r.vendorType || "—"], ...(r.typeNotes ? [["Reason (Other)", r.typeNotes]] : []), ["Mode", r.paymentMode || "—"], ["Needed by", formatDate(r.neededBy, "—")], ["Priority", r.urgent ? "Urgent" : "Normal"],
                 ["Fully approved", formatDateTime(r.fullyApprovedAt, "—")]] as [string, string][]).map(([k, v]) => <div key={k} className="contents"><dt className="text-gray-500">{k}</dt><dd className="col-span-2 break-words">{v}</dd></div>)}
             </dl>
             <div className="mt-3 space-y-1">
               {r.attachmentName ? <button onClick={() => void openAttachment()} className="text-blue-600 underline break-all text-left">📎 {r.attachmentName}</button> : <span className="text-gray-400">No attachment</span>}
+              {r.billRemarks && <div className="text-xs mt-1 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 break-words">No bill – remarks: {r.billRemarks}</div>}
               {canAttach && (
                 <label className="block text-xs text-blue-600 cursor-pointer hover:underline">
                   <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.doc,.docx" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />

@@ -26,6 +26,9 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import com.arcadia.premium.model.FinanceVendorOption;
+import com.arcadia.premium.repository.FinanceVendorOptionRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +59,11 @@ public class FinanceApprovalService {
             "Petty cash / site expense", "Refund to customer", "Office Expenses", "Partner Expenses / Withdrawal",
             "Labourers Payment", "Loans Given", "Loans Returned");
     public static final String OTHER = "Other";
+    /** Suggestions for Vendor type; anything else can be typed and is then suggested next time */
+    private static final List<String> VENDOR_TYPES = List.of("Iron / Steel", "Cement", "Sand", "Bricks / Blocks", "Aggregate / Metal",
+            "Labour", "Sub Contractor", "Electrical", "Plumbing", "Tiles / Granite", "Paint", "Wood / Carpentry", "Hardware",
+            "Machinery / Equipment rent", "Transport", "Services / Consultant");
+    private static final int VENDOR_TYPE_MAX = 60;
     public static final String TYPES_PAGE_KEY = "FINANCE_APPROVAL_TYPES";
     private static final int TYPE_MAX = 40;
     public static final List<String> MODES = List.of("Bank transfer (NEFT/RTGS)", "Cheque", "UPI", "Cash");
@@ -63,6 +71,8 @@ public class FinanceApprovalService {
     private static final Set<String> FILE_TYPES = Set.of(".pdf", ".jpg", ".jpeg", ".png", ".webp", ".heic", ".xlsx", ".xls", ".doc", ".docx");
 
     private final FinanceRequestRepository requests;
+    @Autowired
+    private FinanceVendorOptionRepository vendorOptions;
     private final FinanceApprovalRepository approvals;
     private final FinancePaymentRepository payments;
     private final FinanceRequestEventRepository events;
@@ -169,6 +179,8 @@ public class FinanceApprovalService {
         m.put("canManageTypes", canManageTypes(auth));
         m.put("types", activeTypes());
         m.put("modes", MODES);
+        m.put("vendorTypes", vendorTypes());
+        m.put("vendors", vendors());
         m.put("members", memberList());
         return m;
     }
@@ -226,6 +238,8 @@ public class FinanceApprovalService {
         d.put("type", r.getType());
         d.put("typeNotes", r.getTypeNotes());
         d.put("paidTo", r.getPaidTo());
+        d.put("vendorType", r.getVendorType());
+        d.put("billRemarks", r.getBillRemarks());
         d.put("amount", r.getAmount());
         d.put("paymentMode", r.getPaymentMode());
         d.put("neededBy", r.getNeededBy());
@@ -411,6 +425,74 @@ public class FinanceApprovalService {
         return get(r.getId(), auth);
     }
 
+    private List<String> vendorTypes() {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String v : VENDOR_TYPES) out.put(v.toLowerCase(), v);
+        List<String> more = new ArrayList<>(requests.usedVendorTypes());
+        vendorOptions.findByKindOrderByNameAsc(FinanceVendorOption.VENDOR_TYPE).forEach(o -> more.add(o.getName()));
+        more.stream().sorted(String.CASE_INSENSITIVE_ORDER).forEach(v -> out.putIfAbsent(v.toLowerCase(), v));
+        return new ArrayList<>(out.values());
+    }
+
+    /** Vendor / company names: added ones plus everyone paid before, each with its vendor type where known */
+    private List<Map<String, Object>> vendors() {
+        Map<String, Map<String, Object>> out = new TreeMap<>();
+        for (FinanceVendorOption o : vendorOptions.findByKindOrderByNameAsc(FinanceVendorOption.VENDOR))
+            out.put(o.getName().toLowerCase(), vendorRow(o.getName(), o.getVendorType()));
+        for (Object[] row : requests.usedVendors()) {
+            String name = (String) row[0], type = (String) row[1];
+            if (name == null) continue;
+            Map<String, Object> have = out.get(name.toLowerCase());
+            if (have == null) out.put(name.toLowerCase(), vendorRow(name, type));
+            else if (have.get("vendorType") == null && type != null) have.put("vendorType", type);
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static Map<String, Object> vendorRow(String name, String type) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("name", name); m.put("vendorType", type);
+        return m;
+    }
+
+    /** "+ Add new vendor type" / "+ Add new vendor": {"kind": "VENDOR_TYPE"|"VENDOR", "name", "vendorType"} */
+    @Transactional
+    public Map<String, Object> addVendorOption(Map<String, Object> b, Authentication auth) {
+        String kind = str(b.get("kind"));
+        String name = str(b.get("name"));
+        if (name != null) name = name.replaceAll("\\s+", " ");
+        FinanceVendorOption o = new FinanceVendorOption();
+        String added;
+        if (FinanceVendorOption.VENDOR_TYPE.equals(kind)) {
+            if (name == null) throw new IllegalArgumentException("Enter the vendor type");
+            if (name.length() > VENDOR_TYPE_MAX) throw new IllegalArgumentException("Keep the vendor type within " + VENDOR_TYPE_MAX + " letters");
+            String n = name;
+            Optional<String> same = vendorTypes().stream().filter(v -> v.equalsIgnoreCase(n)).findFirst();
+            added = same.orElse(name);
+            if (same.isEmpty()) { o.setKind(kind); o.setName(name); }
+        } else if (FinanceVendorOption.VENDOR.equals(kind)) {
+            if (name == null) throw new IllegalArgumentException("Enter the vendor name / company name");
+            if (name.length() > 200) throw new IllegalArgumentException("Vendor name is too long");
+            String type = str(b.get("vendorType"));
+            if (type == null) throw new IllegalArgumentException("Choose the vendor type first");
+            if (type.length() > VENDOR_TYPE_MAX) throw new IllegalArgumentException("Vendor type is too long");
+            String n = name;
+            Optional<String> same = vendors().stream().map(v -> (String) v.get("name")).filter(v -> v.equalsIgnoreCase(n)).findFirst();
+            added = same.orElse(name);
+            if (same.isEmpty()) { o.setKind(kind); o.setName(name); o.setVendorType(type); }
+        } else throw new IllegalArgumentException("Unknown kind");
+        if (o.getKind() != null) {
+            o.setCreatedBy(auth.getName());
+            o.setCreatedAt(LocalDateTime.now(IST));
+            vendorOptions.save(o);
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("added", added);
+        res.put("vendorTypes", vendorTypes());
+        res.put("vendors", vendors());
+        return res;
+    }
+
     private void apply(FinanceRequest r, Map<String, Object> b) {
         String type = str(b.get("type"));
         if (type == null || !activeTypes().contains(type)) throw new IllegalArgumentException("Choose the type of payment");
@@ -418,8 +500,16 @@ public class FinanceApprovalService {
         if ("Other".equals(type) && typeNotes == null) throw new IllegalArgumentException("Type \"Other\": please write the reason in the notes");
         if (typeNotes != null && typeNotes.length() > 1000) throw new IllegalArgumentException("Notes are too long");
         String paidTo = str(b.get("paidTo"));
-        if (paidTo == null) throw new IllegalArgumentException("Enter who is being paid");
-        if (paidTo.length() > 200) throw new IllegalArgumentException("Paid to is too long");
+        if (paidTo == null) throw new IllegalArgumentException("Enter the vendor name / company name");
+        if (paidTo.length() > 200) throw new IllegalArgumentException("Vendor name is too long");
+        String vendorType = str(b.get("vendorType"));
+        if (vendorType == null) throw new IllegalArgumentException("Choose the vendor type (Iron / Steel, Cement, Labour, Sub Contractor …)");
+        if (vendorType.length() > VENDOR_TYPE_MAX) throw new IllegalArgumentException("Vendor type is too long");
+        // a bill comes as a separate upload right after; without one, a remark is required
+        String billRemarks = str(b.get("billRemarks"));
+        if (!Boolean.TRUE.equals(b.get("withBill")) && billRemarks == null)
+            throw new IllegalArgumentException("No bill attached: please enter the remarks");
+        if (billRemarks != null && billRemarks.length() > 2000) throw new IllegalArgumentException("Remarks are too long");
         BigDecimal amt = money(b.get("amount"));
         if (amt == null || amt.signum() <= 0) throw new IllegalArgumentException("Enter an amount greater than 0");
         if (amt.compareTo(new BigDecimal("100000000000")) > 0) throw new IllegalArgumentException("Amount is too large");
@@ -436,6 +526,8 @@ public class FinanceApprovalService {
         r.setType(type);
         r.setTypeNotes(typeNotes);
         r.setPaidTo(paidTo);
+        r.setVendorType(vendorType);
+        r.setBillRemarks(billRemarks);
         r.setAmount(amt);
         r.setPurpose(purpose);
         r.setPaymentMode(mode);
@@ -766,8 +858,9 @@ public class FinanceApprovalService {
     private String card(FinanceRequest r) {
         return "<table style='border-collapse:collapse;font-size:14px'>"
                 + row("Request", "<b>" + esc(r.getRequestNo()) + "</b>" + (Boolean.TRUE.equals(r.getUrgent()) ? " <span style='color:#b91c1c'>(Urgent)</span>" : ""))
-                + row("Paid to", esc(r.getPaidTo())) + row("Amount", "<b>" + inr(r.getAmount()) + "</b>")
-                + row("Type", esc(r.getType()) + (r.getTypeNotes() == null ? "" : " – " + esc(r.getTypeNotes()))) + row("Purpose", esc(r.getPurpose()))
+                + row("Vendor", esc(r.getPaidTo()) + (r.getVendorType() == null ? "" : " (" + esc(r.getVendorType()) + ")")) + row("Amount", "<b>" + inr(r.getAmount()) + "</b>")
+                + row("Payment type", esc(r.getType()) + (r.getTypeNotes() == null ? "" : " – " + esc(r.getTypeNotes()))) + row("Purpose", esc(r.getPurpose()))
+                + (r.getBillRemarks() == null ? "" : row("No bill – remarks", esc(r.getBillRemarks())))
                 + (r.getProjectName() == null ? "" : row("From project", esc(r.getProjectName())))
                 + (r.getToProjectName() == null ? "" : row("To project", "<b>" + esc(r.getToProjectName()) + "</b>"))
                 + row("Raised by", esc(r.getRaisedByName()) + " on " + r.getRaisedAt().format(DMY_HM)) + "</table>";
@@ -807,11 +900,12 @@ public class FinanceApprovalService {
         }
         String text = (Boolean.TRUE.equals(r.getUrgent()) ? "🔴 *URGENT* – " : "") + "*Approval needed: " + r.getRequestNo() + "*\n"
                 + "Amount: *" + inr(r.getAmount()) + "*\n"
-                + "Paid to: " + r.getPaidTo() + "\n"
-                + "Type: " + r.getType() + (r.getTypeNotes() == null ? "" : " – " + r.getTypeNotes()) + "\n"
+                + "Vendor: " + r.getPaidTo() + (r.getVendorType() == null ? "" : " (" + r.getVendorType() + ")") + "\n"
+                + "Payment type: " + r.getType() + (r.getTypeNotes() == null ? "" : " – " + r.getTypeNotes()) + "\n"
                 + (r.getProjectName() == null ? "" : "From project: " + r.getProjectName() + "\n")
                 + (r.getToProjectName() == null ? "" : "To project: *" + r.getToProjectName() + "*\n")
                 + "Purpose: " + r.getPurpose() + "\n"
+                + (r.getBillRemarks() == null ? "" : "No bill – remarks: " + r.getBillRemarks() + "\n")
                 + "Raised by: " + r.getRaisedByName() + " on " + r.getRaisedAt().format(DMY_HM) + "\n\n"
                 + "Open and approve: " + pageUrl();
         Map<String, CompletableFuture<Map<String, Object>>> sends = new LinkedHashMap<>();

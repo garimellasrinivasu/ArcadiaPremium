@@ -33,6 +33,12 @@ public class FinanceRequest {
     private String typeNotes;
     @Column(nullable = false, length = 200)
     private String paidTo;
+    /** What the vendor supplies: Iron / Steel, Cement, Labour, Sub Contractor … (older requests have none) */
+    @Column(length = 60)
+    private String vendorType;
+    /** Required when no bill / quotation was attached: why, and what backs the payment */
+    @Column(columnDefinition = "TEXT")
+    private String billRemarks;
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
     @Column(length = 30)
@@ -66,6 +72,10 @@ public class FinanceRequest {
     public void setCancelReason(String cancelReason) { this.cancelReason = cancelReason; }
     public String getCancelledByName() { return cancelledByName; }
     public void setCancelledByName(String cancelledByName) { this.cancelledByName = cancelledByName; }
+    public String getVendorType() { return vendorType; }
+    public void setVendorType(String vendorType) { this.vendorType = vendorType; }
+    public String getBillRemarks() { return billRemarks; }
+    public void setBillRemarks(String billRemarks) { this.billRemarks = billRemarks; }
     public String getTypeNotes() { return typeNotes; }
     public void setTypeNotes(String typeNotes) { this.typeNotes = typeNotes; }
     public String getType() { return type; }

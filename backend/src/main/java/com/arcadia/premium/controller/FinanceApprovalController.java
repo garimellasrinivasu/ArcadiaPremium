@@ -69,6 +69,13 @@ public class FinanceApprovalController {
         });
     }
 
+    /** "+ Add new vendor type" and "+ Add new vendor / company" while raising a request */
+    @PostMapping("/vendor-options")
+    @PreAuthorize(EDIT)
+    public ResponseEntity<?> addVendorOption(@RequestBody Map<String, Object> body, Authentication auth) {
+        return run(() -> service.addVendorOption(body, auth));
+    }
+
     /** Cancel instead of delete: {"reason": "..."}. Requests are never deleted, not even by the admin. */
     @PostMapping("/{id}/cancel")
     @PreAuthorize(EDIT)

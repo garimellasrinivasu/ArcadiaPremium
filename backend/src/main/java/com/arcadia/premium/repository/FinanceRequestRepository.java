@@ -14,6 +14,12 @@ public interface FinanceRequestRepository extends JpaRepository<FinanceRequest, 
     List<FinanceRequest> findByStatusIn(List<String> statuses);
     long countByType(String type);
 
+    @Query("select distinct r.vendorType from FinanceRequest r where r.vendorType is not null")
+    List<String> usedVendorTypes();
+
+    @Query("select distinct r.paidTo, r.vendorType from FinanceRequest r")
+    List<Object[]> usedVendors();
+
     @Modifying
     @Query("update FinanceRequest r set r.type = :to where r.type = :from")
     int renameType(@Param("from") String from, @Param("to") String to);
