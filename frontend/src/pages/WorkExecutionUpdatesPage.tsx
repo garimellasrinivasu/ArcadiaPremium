@@ -24,6 +24,7 @@ import PlanVsActualView from "../components/PlanVsActualView";
 import { getProjectByName, useHeaderProjectSync } from "../utils/projectLogo";
 import { formatDate, formatDateTime, formatWeekdayDate } from "../utils/date";
 import { downloadXlsx } from "../utils/sheetjs";
+import WorkProgressReportButton from "../components/WorkProgressReport";
 
 type WETab = "construction" | "summary" | "daily" | "plan";
 
@@ -825,7 +826,10 @@ function ConstructionSummaryView({
       <div className="bg-white rounded-xl border border-gray-200 p-4">
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-sm font-semibold text-gray-700">Overall Construction Progress</h3>
-          <span className="text-lg font-bold text-arcadia-700">{overallPercent}%</span>
+          <span className="flex items-center gap-3">
+            <WorkProgressReportButton projectName={projectName} statuses={allStatuses} villas={plots.map((p) => p.villa)} />
+            <span className="text-lg font-bold text-arcadia-700">{overallPercent}%</span>
+          </span>
         </div>
         <div className="w-full bg-gray-200 rounded-full h-3">
           <div
