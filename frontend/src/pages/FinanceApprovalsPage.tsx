@@ -5,6 +5,7 @@ import { openFilePopup } from "../components/FilePopup";
 import { formatDate, formatDateTime } from "../utils/date";
 import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
+import FinanceDataTransfer from "../components/FinanceDataTransfer";
 import { BalanceStrip, InflowTab, InvoicesTab, ReportsTab, VendorBalancesTab, VendorModal, VendorPendingBox, VendorsTab, type InvoiceData, type ReceiptData, type VendorRow } from "./FinanceFlows";
 
 /* ---------------------------------------------------------------- types */
@@ -222,6 +223,7 @@ export default function FinanceApprovalsPage() {
           </div>
         </div>
       )}
+      {area === "in" && me.admin && <FinanceDataTransfer onImported={load} />}
       {area === "in" && me.seesAll && rcpt && <InflowTab data={rcpt} reqs={reqs} admin={me.admin} addOpen={addReceipt} setAddOpen={setAddReceipt} onChanged={load} onError={setError} flash={flash} />}
       {area === "rep" && me.seesAll && rcpt && <ReportsTab reqs={reqs} receipts={rcpt.receipts} inv={inv} onError={setError} />}
 
