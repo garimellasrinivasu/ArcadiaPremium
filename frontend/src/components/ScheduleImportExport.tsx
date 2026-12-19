@@ -39,11 +39,19 @@ const STAGE_DAYS: Record<string, number> = {
 const WEEKEND = "0000001"; // Mon..Sun, 1 = off: every Sunday off
 const HOLIDAY_LAST_ROW = 104;
 const WEEKEND_REF = "Settings!$B$2";
-const HOLIDAYS_REF = `Settings!$A$5:$A$${HOLIDAY_LAST_ROW}`;
-const DATE_FMT = "dd-mm-yyyy";
+const HOLIDAYS_REF = `Settings!$B$5:$B$${HOLIDAY_LAST_ROW}`;
+const TEXT_FMT = "@"; // stage cells hold DD-MM-YYYY as text, so Excel never swaps day and month
+const DATE_FMT = "dd-mm-yyyy;;"; // hides the 0 of an empty holiday row
+/** Excel formula that reads a cell holding DD-MM-YYYY text (or D-M-YYYY, / or . also allowed), or a real date, as a date. */
+const dateOf = (ref: string) => {
+  const q = `SUBSTITUTE(SUBSTITUTE(TRIM(${ref}),"/","-"),".","-")`;
+  const d1 = `FIND("-",${q})`;
+  const d2 = `FIND("-",${q},${d1}+1)`;
+  return `IF(ISNUMBER(${ref}),${ref},DATE(--RIGHT(${q},4),--MID(${q},${d1}+1,${d2}-${d1}-1),--LEFT(${q},${d1}-1)))`;
+};
 const HOW_TO = [
   "1. On the Schedule sheet, row 2 holds the working days each stage takes. Change a number there and every villa moves.",
-  "2. For each villa, type the date of its first open stage (the first column that is not 'Completed').",
+  "2. For each villa, type the date of its first open stage (the first column that is not 'Completed') as DD-MM-YYYY, e.g. 08-11-2026 = 8 November.",
   "3. Every later stage = previous stage's date + its working days, skipping Sundays and the holidays listed here.",
   "4. To fix one stage by hand, type a date over it — the stages after it follow your date.",
   "5. Write 'Completed' in a stage that is done. Leave a cell empty if there is no date yet.",
@@ -51,6 +59,7 @@ const HOW_TO = [
 ];
 /** yyyy-MM-dd → Excel date number (days since 30-12-1899). */
 const toSerial = (iso: string) => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 86400000);
+const serialToDmy = (n: number) => { const d = new Date(Date.UTC(1899, 11, 30) + n * 86400000); return `${pad(d.getUTCDate())}-${pad(d.getUTCMonth() + 1)}-${d.getUTCFullYear()}`; };
 /** Same as WORKDAY.INTL(start, days, "0000001") with no holidays: Sundays are skipped. */
 function addWorkingDays(serial: number, days: number) {
   let d = serial;
@@ -100,20 +109,20 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
       CONSTRUCTION_PHASES.forEach((ph, i) => {
         const c = FIRST + i;
         const s = by.get(`${p.villa}|${ph.key}`);
-        if (s?.activity1Done) { set(r, c, { t: "s", v: "Completed" }); prev = "done"; return; }
+        if (s?.activity1Done) { set(r, c, { t: "s", v: "Completed", z: TEXT_FMT }); prev = "done"; return; }
         if (prev === "done") {
           // first open stage after the completed ones: a typed date the site engineer changes
-          if (s?.plannedTargetDate && !s.plannedDateDefaulted) { const v = toSerial(s.plannedTargetDate); set(r, c, { t: "n", v, z: DATE_FMT }); prev = v; }
-          else { set(r, c, s?.plannedTargetDate ? { t: "s", v: NOT_UPDATED } : { t: "z", z: DATE_FMT }); prev = null; }
+          if (s?.plannedTargetDate && !s.plannedDateDefaulted) { const v = toSerial(s.plannedTargetDate); set(r, c, { t: "s", v: serialToDmy(v), z: TEXT_FMT }); prev = v; }
+          else { set(r, c, s?.plannedTargetDate ? { t: "s", v: NOT_UPDATED, z: TEXT_FMT } : { t: "z", z: TEXT_FMT }); prev = null; }
           return;
         }
         // later stages follow the previous column: previous date + this stage's working days, Sundays and holidays skipped
         const prevRef = enc({ r, c: c - 1 });
         const daysRef = `${XLSX.utils.encode_col(c)}$2`;
-        const f = `IF(ISNUMBER(${prevRef}),WORKDAY.INTL(${prevRef},N(${daysRef}),${WEEKEND_REF},${HOLIDAYS_REF}),"")`;
-        if (prev === null) { set(r, c, { t: "s", v: "", f, z: DATE_FMT }); return; }
+        const f = `IFERROR(TEXT(WORKDAY.INTL(${dateOf(prevRef)},N(${daysRef}),${WEEKEND_REF},${HOLIDAYS_REF}),"dd-mm-yyyy"),"")`;
+        if (prev === null) { set(r, c, { t: "s", v: "", f, z: TEXT_FMT }); return; }
         const v = addWorkingDays(prev, STAGE_DAYS[ph.key] ?? 0);
-        set(r, c, { t: "n", v, f, z: DATE_FMT });
+        set(r, c, { t: "s", v: serialToDmy(v), f, z: TEXT_FMT });
         prev = v;
       });
     });
@@ -127,12 +136,16 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
     put("A2", { t: "s", v: "Weekly off (7 digits Mon→Sun, 1 = off)" });
     put("B2", { t: "s", v: WEEKEND });
     put("A3", { t: "s", v: "0000001 = every Sunday off. 0000011 = Saturday and Sunday off." });
-    put("A4", { t: "s", v: "Holidays (one date per row below — festivals, site holidays)" });
-    for (let r = 5; r <= HOLIDAY_LAST_ROW; r++) put(`A${r}`, { t: "z", z: DATE_FMT });
+    put("A4", { t: "s", v: "Holidays: type DD-MM-YYYY in column A, one per row (festivals, site holidays)" });
+    put("B4", { t: "s", v: "Read as" });
+    for (let r = 5; r <= HOLIDAY_LAST_ROW; r++) {
+      put(`A${r}`, { t: "z", z: TEXT_FMT });
+      put(`B${r}`, { t: "n", v: 0, f: `IFERROR(${dateOf(`A${r}`)},0)`, z: DATE_FMT });
+    }
     put("C1", { t: "s", v: "How to use" });
     HOW_TO.forEach((line, i) => put(`C${i + 2}`, { t: "s", v: line }));
     st["!ref"] = `A1:C${HOLIDAY_LAST_ROW}`;
-    st["!cols"] = [{ wch: 40 }, { wch: 10 }, { wch: 90 }];
+    st["!cols"] = [{ wch: 40 }, { wch: 12 }, { wch: 100 }];
 
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Schedule");
@@ -140,10 +153,7 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
   return wb;
 }
 
-/**
- * Adds a date check to the stage cells (C3 onwards) of the Schedule sheet: Google Sheets then opens a calendar
- * on double-click, and Excel warns when something other than a date is typed ("Completed" is still allowed).
- */
+/** Adds a hint to the stage cells (C3 onwards) of the Schedule sheet: clicking one shows "Type DD-MM-YYYY…". */
 export function withDateCheck(XLSX: any, data: ArrayBuffer | Uint8Array, villaCount: number): Uint8Array {
   const zip = XLSX.CFB.read(new Uint8Array(data as ArrayBuffer), { type: "array" });
   const idx = zip.FullPaths.findIndex((n: string) => n.endsWith("/xl/worksheets/sheet1.xml"));
@@ -151,10 +161,9 @@ export function withDateCheck(XLSX: any, data: ArrayBuffer | Uint8Array, villaCo
   if (!entry) return new Uint8Array(data as ArrayBuffer);
   const xml = new TextDecoder().decode(entry.content);
   const lastCol = XLSX.utils.encode_col(1 + CONSTRUCTION_PHASES.length);
-  const dv = `<dataValidations count="1"><dataValidation type="date" errorStyle="warning" operator="greaterThan" allowBlank="1"`
-    + ` showInputMessage="1" promptTitle="Date" prompt="Enter the date as DD-MM-YYYY, or Completed"`
-    + ` showErrorMessage="1" errorTitle="Not a date" error="Enter the date as DD-MM-YYYY (for example 25-12-2026). Click Yes to keep it anyway (for Completed)."`
-    + ` sqref="C3:${lastCol}${villaCount + 2}"><formula1>36526</formula1></dataValidation></dataValidations>`;
+  const dv = `<dataValidations count="1"><dataValidation allowBlank="1" showInputMessage="1" promptTitle="Date"`
+    + ` prompt="Type DD-MM-YYYY, e.g. 08-11-2026 = 8 November. Or Completed."`
+    + ` sqref="C3:${lastCol}${villaCount + 2}"/></dataValidations>`;
   const at = xml.search(/<(hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)[ >\/]|<\/worksheet>/);
   if (at < 0) return new Uint8Array(data as ArrayBuffer);
   entry.content = new TextEncoder().encode(xml.slice(0, at) + dv + xml.slice(at));
