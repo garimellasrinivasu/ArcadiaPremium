@@ -52,7 +52,7 @@ const dateOf = (ref: string) => {
 const HOW_TO = [
   "1. On the Schedule sheet, row 2 holds the working days each stage takes. Change a number there and every villa moves.",
   "2. For each villa, type the date of its first open stage (the first column that is not 'Completed') as DD-MM-YYYY, e.g. 08-11-2026 = 8 November.",
-  "3. Every later stage = previous stage's date + its working days, skipping Sundays and the holidays listed here.",
+  "3. Every later stage shows =NextDate: the previous stage's date + this stage's working days (row 2), skipping Sundays and the holidays listed here.",
   "4. To fix one stage by hand, type a date over it — the stages after it follow your date.",
   "5. Write 'Completed' in a stage that is done. Leave a cell empty if there is no date yet.",
   "6. Save the file and use '⬆ Import schedule' in Work Execution Updates. Each date becomes that stage's planned date.",
@@ -117,9 +117,7 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
           return;
         }
         // later stages follow the previous column: previous date + this stage's working days, Sundays and holidays skipped
-        const prevRef = enc({ r, c: c - 1 });
-        const daysRef = `${XLSX.utils.encode_col(c)}$2`;
-        const f = `IFERROR(TEXT(WORKDAY.INTL(${dateOf(prevRef)},N(${daysRef}),${WEEKEND_REF},${HOLIDAYS_REF}),"dd-mm-yyyy"),"")`;
+        const f = "NextDate"; // named formula: previous stage's date + this stage's working days (see Formulas → Name Manager)
         if (prev === null) { set(r, c, { t: "s", v: "", f, z: TEXT_FMT }); return; }
         const v = addWorkingDays(prev, STAGE_DAYS[ph.key] ?? 0);
         set(r, c, { t: "s", v: serialToDmy(v), f, z: TEXT_FMT });
@@ -140,7 +138,7 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
     put("B4", { t: "s", v: "Read as" });
     for (let r = 5; r <= HOLIDAY_LAST_ROW; r++) {
       put(`A${r}`, { t: "z", z: TEXT_FMT });
-      put(`B${r}`, { t: "n", v: 0, f: `IFERROR(${dateOf(`A${r}`)},0)`, z: DATE_FMT });
+      put(`B${r}`, { t: "n", v: 0, f: "HolidayDate", z: DATE_FMT });
     }
     put("C1", { t: "s", v: "How to use" });
     HOW_TO.forEach((line, i) => put(`C${i + 2}`, { t: "s", v: line }));
@@ -148,6 +146,16 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
     st["!cols"] = [{ wch: 40 }, { wch: 12 }, { wch: 100 }];
 
     const wb = XLSX.utils.book_new();
+    // Named formulas keep the cells short (=NextDate). Relative references in a name are stored as seen from A1:
+    // XFD1 is "the cell to the left" and A$2 is "row 2 of this column".
+    wb.Workbook = { Names: [
+      { Name: "PrevDate", Ref: dateOf("Schedule!XFD1") },
+      { Name: "StageDays", Ref: "N(Schedule!A$2)" },
+      { Name: "WeeklyOff", Ref: WEEKEND_REF },
+      { Name: "Holidays", Ref: HOLIDAYS_REF },
+      { Name: "NextDate", Ref: 'IFERROR(TEXT(WORKDAY.INTL(PrevDate,StageDays,WeeklyOff,Holidays),"dd-mm-yyyy"),"")' },
+      { Name: "HolidayDate", Ref: `IFERROR(${dateOf("Settings!XFD1")},0)` },
+    ] };
     XLSX.utils.book_append_sheet(wb, ws, "Schedule");
     XLSX.utils.book_append_sheet(wb, st, "Settings");
   return wb;
