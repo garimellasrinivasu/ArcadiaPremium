@@ -60,8 +60,12 @@ export async function downloadXlsxBook(fileName: string, sheets: SheetSpec[]) {
 /** Downloads a workbook already built with SheetJS (for sheets with formulas or number formats). */
 export async function downloadWorkbook(fileName: string, wb: any) {
   const XLSX = await loadSheetJS();
-  const data = XLSX.write(wb, { bookType: "xlsx", type: "array" });
-  const url = URL.createObjectURL(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+  downloadBytes(fileName, XLSX.write(wb, { bookType: "xlsx", type: "array" }));
+}
+
+/** Downloads .xlsx bytes by clicking a real link — works in Safari as well as Chrome/Edge. */
+export function downloadBytes(fileName: string, data: ArrayBuffer | Uint8Array) {
+  const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = fileName.replace(/[\\/:*?"<>|]/g, "-");

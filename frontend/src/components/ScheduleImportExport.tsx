@@ -2,7 +2,7 @@ import { useState } from "react";
 import { villaConstructionService, type ScheduleImportResult } from "../services/villaConstructionService";
 import { CONSTRUCTION_PHASES, ARCADIA_CLUSTERS } from "../pages/MasterPlanPage";
 import type { PlotDef } from "../data/kalpavrukshaPlots";
-import { downloadWorkbook, loadSheetJS } from "../utils/sheetjs";
+import { downloadBytes, loadSheetJS } from "../utils/sheetjs";
 
 /** Column headings that map to each stage (as in the cluster schedule sheets and the app's own export). */
 const PHASE_ALIASES: Record<string, string[]> = {
@@ -104,14 +104,14 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
         if (prev === "done") {
           // first open stage after the completed ones: a typed date the site engineer changes
           if (s?.plannedTargetDate && !s.plannedDateDefaulted) { const v = toSerial(s.plannedTargetDate); set(r, c, { t: "n", v, z: DATE_FMT }); prev = v; }
-          else { set(r, c, s?.plannedTargetDate ? { t: "s", v: NOT_UPDATED } : { t: "s", v: "" }); prev = null; }
+          else { set(r, c, s?.plannedTargetDate ? { t: "s", v: NOT_UPDATED } : { t: "z", z: DATE_FMT }); prev = null; }
           return;
         }
         // later stages follow the previous column: previous date + this stage's working days, Sundays and holidays skipped
         const prevRef = enc({ r, c: c - 1 });
         const daysRef = `${XLSX.utils.encode_col(c)}$2`;
         const f = `IF(ISNUMBER(${prevRef}),WORKDAY.INTL(${prevRef},N(${daysRef}),${WEEKEND_REF},${HOLIDAYS_REF}),"")`;
-        if (prev === null) { set(r, c, { t: "s", v: "", f }); return; }
+        if (prev === null) { set(r, c, { t: "s", v: "", f, z: DATE_FMT }); return; }
         const v = addWorkingDays(prev, STAGE_DAYS[ph.key] ?? 0);
         set(r, c, { t: "n", v, f, z: DATE_FMT });
         prev = v;
@@ -140,6 +140,27 @@ export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaN
   return wb;
 }
 
+/**
+ * Adds a date check to the stage cells (C3 onwards) of the Schedule sheet: Google Sheets then opens a calendar
+ * on double-click, and Excel warns when something other than a date is typed ("Completed" is still allowed).
+ */
+export function withDateCheck(XLSX: any, data: ArrayBuffer | Uint8Array, villaCount: number): Uint8Array {
+  const zip = XLSX.CFB.read(new Uint8Array(data as ArrayBuffer), { type: "array" });
+  const idx = zip.FullPaths.findIndex((n: string) => n.endsWith("/xl/worksheets/sheet1.xml"));
+  const entry = idx >= 0 ? zip.FileIndex[idx] : null;
+  if (!entry) return new Uint8Array(data as ArrayBuffer);
+  const xml = new TextDecoder().decode(entry.content);
+  const lastCol = XLSX.utils.encode_col(1 + CONSTRUCTION_PHASES.length);
+  const dv = `<dataValidations count="1"><dataValidation type="date" errorStyle="warning" operator="greaterThan" allowBlank="1"`
+    + ` showInputMessage="1" promptTitle="Date" prompt="Enter the date as DD-MM-YYYY, or Completed"`
+    + ` showErrorMessage="1" errorTitle="Not a date" error="Enter the date as DD-MM-YYYY (for example 25-12-2026). Click Yes to keep it anyway (for Completed)."`
+    + ` sqref="C3:${lastCol}${villaCount + 2}"><formula1>36526</formula1></dataValidation></dataValidations>`;
+  const at = xml.search(/<(hyperlinks|printOptions|pageMargins|pageSetup|headerFooter|rowBreaks|colBreaks|customProperties|cellWatches|ignoredErrors|smartTags|drawing|legacyDrawing|legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)[ >\/]|<\/worksheet>/);
+  if (at < 0) return new Uint8Array(data as ArrayBuffer);
+  entry.content = new TextEncoder().encode(xml.slice(0, at) + dv + xml.slice(at));
+  return new Uint8Array(XLSX.CFB.write(zip, { fileType: "zip", type: "array" }));
+}
+
 /** Export / Import of the villa-wise stage schedule (planned dates and completed stages) as Excel. */
 export default function ScheduleImportExport({ projectName, plots, isAdmin, onImported }: {
   projectName: string; plots: PlotDef[]; isAdmin: boolean; onImported: () => void;
@@ -159,7 +180,8 @@ export default function ScheduleImportExport({ projectName, plots, isAdmin, onIm
       const XLSX = await loadSheetJS();
       const wb = buildScheduleWorkbook(XLSX, plots, all);
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      await downloadWorkbook(`Work Execution Schedule - ${projectName} - ${today}.xlsx`, wb);
+      const data = withDateCheck(XLSX, XLSX.write(wb, { bookType: "xlsx", type: "array" }), plots.length);
+      downloadBytes(`Work Execution Schedule - ${projectName} - ${today}.xlsx`, data);
     } catch (e: any) {
       setError(e?.message || "Export failed");
     }
