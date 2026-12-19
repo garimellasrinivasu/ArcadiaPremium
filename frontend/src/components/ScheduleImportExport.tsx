@@ -2,7 +2,7 @@ import { useState } from "react";
 import { villaConstructionService, type ScheduleImportResult } from "../services/villaConstructionService";
 import { CONSTRUCTION_PHASES, ARCADIA_CLUSTERS } from "../pages/MasterPlanPage";
 import type { PlotDef } from "../data/kalpavrukshaPlots";
-import { downloadXlsx, loadSheetJS } from "../utils/sheetjs";
+import { downloadWorkbook, loadSheetJS } from "../utils/sheetjs";
 
 /** Column headings that map to each stage (as in the cluster schedule sheets and the app's own export). */
 const PHASE_ALIASES: Record<string, string[]> = {
@@ -30,7 +30,33 @@ const clusterOf = (villa: number) => {
   return i >= 0 ? `C${i + 1}` : "";
 };
 const pad = (n: number) => String(n).padStart(2, "0");
-const toDmy = (iso: string) => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
+
+/** Working days each stage takes after the previous stage's date (Excavation has none: it is typed). */
+const STAGE_DAYS: Record<string, number> = {
+  PCC: 2, FOOTINGS: 3, NECK_COLUMNS: 2, BACK_FILLING_COMPACTION: 15, PLINTH_BEAM: 7, COLUMNS: 10,
+  GROUND_FLOOR_SLAB: 10, FIRST_FLOOR_COLUMNS: 7, FIRST_FLOOR_SLAB: 10, SECOND_FLOOR_COLUMNS: 7, SECOND_FLOOR_SLAB: 10,
+};
+const WEEKEND = "0000001"; // Mon..Sun, 1 = off: every Sunday off
+const HOLIDAY_LAST_ROW = 104;
+const WEEKEND_REF = "Settings!$B$2";
+const HOLIDAYS_REF = `Settings!$A$5:$A$${HOLIDAY_LAST_ROW}`;
+const DATE_FMT = "dd-mm-yyyy";
+const HOW_TO = [
+  "1. On the Schedule sheet, row 2 holds the working days each stage takes. Change a number there and every villa moves.",
+  "2. For each villa, type the date of its first open stage (the first column that is not 'Completed').",
+  "3. Every later stage = previous stage's date + its working days, skipping Sundays and the holidays listed here.",
+  "4. To fix one stage by hand, type a date over it — the stages after it follow your date.",
+  "5. Write 'Completed' in a stage that is done. Leave a cell empty if there is no date yet.",
+  "6. Save the file and use '⬆ Import schedule' in Work Execution Updates. Each date becomes that stage's planned date.",
+];
+/** yyyy-MM-dd → Excel date number (days since 30-12-1899). */
+const toSerial = (iso: string) => Math.round((Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) - Date.UTC(1899, 11, 30)) / 86400000);
+/** Same as WORKDAY.INTL(start, days, "0000001") with no holidays: Sundays are skipped. */
+function addWorkingDays(serial: number, days: number) {
+  let d = serial;
+  for (let left = days; left > 0;) { d++; if (new Date(Date.UTC(1899, 11, 30) + d * 86400000).getUTCDay() !== 0) left--; }
+  return d;
+}
 
 /** Turns one cell into "COMPLETED", "yyyy-MM-dd", or "" (with the original text when it wasn't understood). */
 function parseCell(v: unknown, XLSX: any): { value: string; note?: string } {
@@ -50,6 +76,70 @@ function parseCell(v: unknown, XLSX: any): { value: string; note?: string } {
   return { value: "", note: s };
 }
 
+/** Builds the Schedule workbook: stage dates with formulas (previous date + working days, Sundays/holidays skipped) and a Settings sheet. */
+export function buildScheduleWorkbook(XLSX: any, plots: PlotDef[], all: { villaNumber: number; phase: string; activity1Done?: boolean; plannedTargetDate?: string | null; plannedDateDefaulted?: boolean }[]) {
+  const by = new Map(all.map((s) => [`${s.villaNumber}|${s.phase}`, s]));
+    const enc = XLSX.utils.encode_cell;
+    const ws: Record<string, any> = {};
+    const set = (r: number, c: number, cell: any) => { ws[enc({ r, c })] = cell; };
+    const FIRST = 2; // stage columns start at C (A = Villa No, B = Cluster)
+    // Row 1: headings; row 2: working days per stage (editable)
+    ["Villa No", "Cluster", ...CONSTRUCTION_PHASES.map((p) => p.label)].forEach((h, c) => set(0, c, { t: "s", v: h }));
+    set(1, 0, { t: "s", v: "Days" });
+    set(1, 1, { t: "s", v: "(working days)" });
+    CONSTRUCTION_PHASES.forEach((ph, i) => {
+      const d = STAGE_DAYS[ph.key];
+      if (d !== undefined) set(1, FIRST + i, { t: "n", v: d });
+    });
+    const villas = [...plots].sort((a, b) => a.villa - b.villa);
+    villas.forEach((p, vi) => {
+      const r = vi + 2;
+      set(r, 0, { t: "n", v: p.villa });
+      set(r, 1, { t: "s", v: clusterOf(p.villa) });
+      let prev: number | null | "done" = "done"; // serial date of the previous stage, null = no date
+      CONSTRUCTION_PHASES.forEach((ph, i) => {
+        const c = FIRST + i;
+        const s = by.get(`${p.villa}|${ph.key}`);
+        if (s?.activity1Done) { set(r, c, { t: "s", v: "Completed" }); prev = "done"; return; }
+        if (prev === "done") {
+          // first open stage after the completed ones: a typed date the site engineer changes
+          if (s?.plannedTargetDate && !s.plannedDateDefaulted) { const v = toSerial(s.plannedTargetDate); set(r, c, { t: "n", v, z: DATE_FMT }); prev = v; }
+          else { set(r, c, s?.plannedTargetDate ? { t: "s", v: NOT_UPDATED } : { t: "s", v: "" }); prev = null; }
+          return;
+        }
+        // later stages follow the previous column: previous date + this stage's working days, Sundays and holidays skipped
+        const prevRef = enc({ r, c: c - 1 });
+        const daysRef = `${XLSX.utils.encode_col(c)}$2`;
+        const f = `IF(ISNUMBER(${prevRef}),WORKDAY.INTL(${prevRef},N(${daysRef}),${WEEKEND_REF},${HOLIDAYS_REF}),"")`;
+        if (prev === null) { set(r, c, { t: "s", v: "", f }); return; }
+        const v = addWorkingDays(prev, STAGE_DAYS[ph.key] ?? 0);
+        set(r, c, { t: "n", v, f, z: DATE_FMT });
+        prev = v;
+      });
+    });
+    ws["!ref"] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: villas.length + 1, c: FIRST + CONSTRUCTION_PHASES.length - 1 } });
+    ws["!cols"] = [{ wch: 9 }, { wch: 14 }, ...CONSTRUCTION_PHASES.map((p) => ({ wch: Math.max(12, p.label.length + 2) }))];
+
+    // Settings sheet: weekly off days and a holiday list the formulas use
+    const st: Record<string, any> = {};
+    const put = (a: string, cell: any) => { st[a] = cell; };
+    put("A1", { t: "s", v: "Schedule settings — the dates on the Schedule sheet are worked out from these" });
+    put("A2", { t: "s", v: "Weekly off (7 digits Mon→Sun, 1 = off)" });
+    put("B2", { t: "s", v: WEEKEND });
+    put("A3", { t: "s", v: "0000001 = every Sunday off. 0000011 = Saturday and Sunday off." });
+    put("A4", { t: "s", v: "Holidays (one date per row below — festivals, site holidays)" });
+    for (let r = 5; r <= HOLIDAY_LAST_ROW; r++) put(`A${r}`, { t: "z", z: DATE_FMT });
+    put("C1", { t: "s", v: "How to use" });
+    HOW_TO.forEach((line, i) => put(`C${i + 2}`, { t: "s", v: line }));
+    st["!ref"] = `A1:C${HOLIDAY_LAST_ROW}`;
+    st["!cols"] = [{ wch: 40 }, { wch: 10 }, { wch: 90 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Schedule");
+    XLSX.utils.book_append_sheet(wb, st, "Settings");
+  return wb;
+}
+
 /** Export / Import of the villa-wise stage schedule (planned dates and completed stages) as Excel. */
 export default function ScheduleImportExport({ projectName, plots, isAdmin, onImported }: {
   projectName: string; plots: PlotDef[]; isAdmin: boolean; onImported: () => void;
@@ -66,18 +156,10 @@ export default function ScheduleImportExport({ projectName, plots, isAdmin, onIm
     setBusy(true); setError("");
     try {
       const all = await villaConstructionService.getAllByProject(projectName);
-      const by = new Map(all.map((s) => [`${s.villaNumber}|${s.phase}`, s]));
-      const rows = [...plots].sort((a, b) => a.villa - b.villa).map((p) => {
-        const r: Record<string, unknown> = { "Villa No": p.villa, Cluster: clusterOf(p.villa) };
-        CONSTRUCTION_PHASES.forEach((ph) => {
-          const s = by.get(`${p.villa}|${ph.key}`);
-          r[ph.label] = s?.activity1Done ? "Completed"
-            : s?.plannedTargetDate ? `${toDmy(s.plannedTargetDate)}${s.plannedDateDefaulted ? ` ${NOT_UPDATED}` : ""}` : "";
-        });
-        return r;
-      });
+      const XLSX = await loadSheetJS();
+      const wb = buildScheduleWorkbook(XLSX, plots, all);
       const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      await downloadXlsx(`Work Execution Schedule - ${projectName} - ${today}.xlsx`, "Schedule", rows);
+      await downloadWorkbook(`Work Execution Schedule - ${projectName} - ${today}.xlsx`, wb);
     } catch (e: any) {
       setError(e?.message || "Export failed");
     }
