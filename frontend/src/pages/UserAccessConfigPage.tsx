@@ -65,6 +65,7 @@ const PAGE_SECTIONS: PageSection[] = [
       { key: "PUJA_EXPENSES", label: "Puja Expenses", path: "/activities/expenses/puja" },
       { key: "WEEKLY_EXPENSES", label: "Weekly Expenses", path: "/activities/expenses/weekly" },
       { key: "PETROL_EXPENSES", label: "Petrol Expenses", path: "/activities/expenses/petrol" },
+      { key: "PLOT_PROJECTS", label: "Plotting Projects Survey", path: "/activities/plot-projects" },
       { key: "LAND_CONVERTER", label: "Land Converter", path: "/activities/land-converter" },
       { key: "GROUND_LEVEL_WORK", label: "Ground Level Work", path: "/activities/ground-level-work" },
       { key: "VILLA_3D", label: "Villa 3D Viewer", path: "/activities/villa-3d" },

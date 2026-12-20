@@ -48,6 +48,8 @@ public class SecurityConfig {
                 .requestMatchers("/api/detect/**").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/showcase-visits/track").permitAll()
                 .requestMatchers("/api/trip-memories/public/**").permitAll()
+                // Photos and videos of visited plotting projects: each link is signed and expires (PlotProjectService.link)
+                .requestMatchers(HttpMethod.GET, "/api/plot-projects/media/**").permitAll()
                 .requestMatchers("/api/**").authenticated()
                 .anyRequest().permitAll()
             )

@@ -53,6 +53,7 @@ const menuSections: MenuSection[] = [
       { label: "RERA Documentation", path: "/activities/rera-documentation", pageKey: "RERA_DOCS" },
       { label: "Partner Investment", path: "/activities/partner-investment", pageKey: "PARTNER_INVESTMENT" },
       { label: "Walk-Ins", path: "/activities/walk-ins", pageKey: "WALK_INS" },
+      { label: "Plotting Projects Survey", path: "/activities/plot-projects", pageKey: "PLOT_PROJECTS" },
       { label: "Land Converter", path: "/activities/land-converter", pageKey: "LAND_CONVERTER" },
       { label: "Ground Level Work", path: "/activities/ground-level-work", pageKey: "GROUND_LEVEL_WORK" },
       { label: "Pay Slips", path: "/activities/pay-slips", pageKey: "PAY_SLIPS" },
@@ -371,7 +372,7 @@ function CollapsibleSection({
   );
 }
 
-const HIDE_PROJECT_LOGOS = ["/activities/vietnam-trip", "/activities/trip-memories"];
+const HIDE_PROJECT_LOGOS = ["/activities/vietnam-trip", "/activities/trip-memories", "/activities/plot-projects"];
 
 export default function Layout() {
   const location = useLocation();

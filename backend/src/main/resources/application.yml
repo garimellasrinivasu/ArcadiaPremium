@@ -78,6 +78,10 @@ app:
   project-updates:
     # Site photos for the monthly customer progress updates (a Docker volume in production)
     storage-dir: ${PROJECT_UPDATES_DIR:./data/project-updates}
+  plot-projects:
+    # Photos, videos and brochures of visited plotting projects (a Docker volume in production)
+    storage-dir: ${PLOT_PROJECTS_DIR:./data/plot-projects}
+    min-free-disk-mb: ${PLOT_PROJECTS_MIN_FREE_DISK_MB:1500}
   finance-approvals:
     # Bills and proofs attached to finance payment requests (a Docker volume in production)
     storage-dir: ${FINANCE_FILES_DIR:./data/finance-files}

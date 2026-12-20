@@ -23,6 +23,7 @@ const PATH_TO_PAGE_KEY: Record<string, string> = {
   "/activities/documents": "PROJECT_DOCUMENTS",
   "/activities/partner-investment": "PARTNER_INVESTMENT",
   "/activities/walk-ins": "WALK_INS",
+  "/activities/plot-projects": "PLOT_PROJECTS",
   "/activities/land-converter": "LAND_CONVERTER",
   "/activities/ground-level-work": "GROUND_LEVEL_WORK",
   "/activities/pay-slips": "PAY_SLIPS",
@@ -78,7 +79,7 @@ const PATH_TO_PAGE_KEY: Record<string, string> = {
  * These pages show the banner but DON'T get pointer-events blocked,
  * because they need partial interactivity (e.g., browsing but no editing).
  */
-const SELF_MANAGED_VIEW_ONLY = new Set(["/activities/documents"]);
+const SELF_MANAGED_VIEW_ONLY = new Set(["/activities/documents", "/activities/plot-projects"]);
 
 interface ViewOnlyWrapperProps {
   children: React.ReactNode;

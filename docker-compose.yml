@@ -34,6 +34,8 @@ services:
       - TRIP_PHOTOS_DIR=/app/data/trip-photos
       # Site photos for the monthly customer progress updates
       - PROJECT_UPDATES_DIR=/app/data/project-updates
+      # Photos, videos and brochures of visited plotting projects
+      - PLOT_PROJECTS_DIR=/app/data/plot-projects
       - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/arcadia
       - SPRING_DATASOURCE_USERNAME=dev_user
       - SPRING_DATASOURCE_PASSWORD=dev_password
@@ -59,6 +61,7 @@ services:
       - trip_photos:/app/data/trip-photos
       - finance_files:/app/data/finance-files
       - project_updates:/app/data/project-updates
+      - plot_projects:/app/data/plot-projects
     ports:
       - "3001:8080"
     networks:
@@ -97,3 +100,4 @@ volumes:
   trip_photos:
   finance_files:
   project_updates:
+  plot_projects:
