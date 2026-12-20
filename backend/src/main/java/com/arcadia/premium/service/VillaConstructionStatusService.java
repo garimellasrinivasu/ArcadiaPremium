@@ -179,9 +179,10 @@ public class VillaConstructionStatusService {
 
     /**
      * Each cell is a villa + phase + value: "COMPLETED", a date (yyyy-MM-dd) or "" (no information).
-     * COMPLETED marks the stage done (no completion date); a date becomes the planned target date;
-     * "" gives a stage that is not done and has no planned date today's date, flagged as not updated.
-     * Stages already marked done are never un-marked. With dryRun nothing is saved.
+     * Only stages that are open on both sides are touched: a "COMPLETED" cell is skipped (stages are ticked done
+     * only in Work Execution Updates), and a stage already done here is left exactly as it is.
+     * A date becomes the planned target date; "" gives an open stage with no planned date today's date,
+     * flagged as not updated. With dryRun nothing is saved.
      */
     @Transactional
     public java.util.Map<String, Object> importSchedule(String projectName, List<java.util.Map<String, Object>> cells, boolean dryRun) {
@@ -190,7 +191,7 @@ public class VillaConstructionStatusService {
         java.util.Map<String, VillaConstructionStatus> existing = new java.util.HashMap<>();
         for (VillaConstructionStatus e : repository.findByProjectName(projectName)) existing.put(e.getVillaNumber() + "|" + e.getPhase(), e);
 
-        int markedDone = 0, datesSet = 0, defaulted = 0, unchanged = 0;
+        int skippedCompleted = 0, skippedDone = 0, datesSet = 0, defaulted = 0, unchanged = 0;
         List<String> warnings = new java.util.ArrayList<>();
         List<VillaConstructionStatus> toSave = new java.util.ArrayList<>();
         for (java.util.Map<String, Object> c : cells) {
@@ -199,6 +200,8 @@ public class VillaConstructionStatusService {
             if (!PHASE_KEYS.contains(phase)) throw new IllegalArgumentException("Unknown stage: " + phase);
             String value = c.get("value") == null ? "" : String.valueOf(c.get("value")).trim();
             VillaConstructionStatus e = existing.get(villa + "|" + phase);
+            if ("COMPLETED".equalsIgnoreCase(value)) { skippedCompleted++; continue; }   // marked Completed in the sheet: not read
+            if (e != null && e.isActivity1Done()) { skippedDone++; continue; }          // already done here: left as it is
             boolean isNew = e == null;
             if (isNew) {
                 e = new VillaConstructionStatus();
@@ -207,17 +210,14 @@ public class VillaConstructionStatusService {
                 e.setPhase(phase);
             }
             boolean changed = false;
-            if ("COMPLETED".equalsIgnoreCase(value)) {
-                if (!e.isActivity1Done()) { e.setActivity1Done(true); e.setCompletionImported(true); markedDone++; changed = true; }
-            } else if (!value.isEmpty()) {
+            if (!value.isEmpty()) {
                 LocalDate d = LocalDate.parse(value);
                 if (!d.equals(e.getPlannedTargetDate()) || e.isPlannedDateDefaulted()) {
                     e.setPlannedTargetDate(d);
                     e.setPlannedDateDefaulted(false);
                     datesSet++; changed = true;
                 }
-                if (e.isActivity1Done()) warnings.add("Villa " + villa + " " + phase + ": already marked done here; the plan gives " + d + " (kept as done)");
-            } else if (!e.isActivity1Done() && e.getPlannedTargetDate() == null) {
+            } else if (e.getPlannedTargetDate() == null) {
                 e.setPlannedTargetDate(today);
                 e.setPlannedDateDefaulted(true);
                 defaulted++; changed = true;
@@ -234,11 +234,12 @@ public class VillaConstructionStatusService {
         } else {
             repository.saveAll(toSave);
         }
-        log.info("Schedule import for {} by {}: done={}, dates={}, defaulted={}, unchanged={}, dryRun={}",
-                projectName, username, markedDone, datesSet, defaulted, unchanged, dryRun);
+        log.info("Schedule import for {} by {}: skippedCompleted={}, skippedDone={}, dates={}, defaulted={}, unchanged={}, dryRun={}",
+                projectName, username, skippedCompleted, skippedDone, datesSet, defaulted, unchanged, dryRun);
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         out.put("dryRun", dryRun);
-        out.put("markedDone", markedDone);
+        out.put("skippedCompleted", skippedCompleted);
+        out.put("skippedDone", skippedDone);
         out.put("datesSet", datesSet);
         out.put("defaulted", defaulted);
         out.put("unchanged", unchanged);

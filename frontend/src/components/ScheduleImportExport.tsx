@@ -310,13 +310,13 @@ export default function ScheduleImportExport({ projectName, plots, isAdmin, onIm
               )}
               {!p ? <p className="text-gray-400">Checking…</p> : (
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
-                  {[["Marked completed", p.markedDone, "bg-green-50 text-green-800"], ["Planned dates set", p.datesSet, "bg-blue-50 text-blue-800"],
+                  {[["Skipped (completed)", p.skippedCompleted + p.skippedDone, "bg-green-50 text-green-800"], ["Planned dates set", p.datesSet, "bg-blue-50 text-blue-800"],
                     ["Not updated (today)", p.defaulted, "bg-amber-50 text-amber-800"], ["Unchanged", p.unchanged, "bg-gray-50 text-gray-600"]].map(([l, v, c]) => (
                     <div key={l as string} className={`rounded-lg p-2 ${c}`}><div className="text-xl font-bold">{v as number}</div><div className="text-[11px]">{l as string}{imp.done ? "" : " (will be)"}</div></div>
                   ))}
                 </div>
               )}
-              <p className="text-xs text-gray-500">"Completed" ticks the stage as done (no completion date). A date becomes the planned target date. Stages already ticked as done here are never un-ticked.</p>
+              <p className="text-xs text-gray-500">Only stages that are not completed are updated: a date becomes the planned target date. Cells marked "Completed" in the sheet, and stages already done here, are skipped. Tick stages as done in Work Execution Updates.</p>
               {imp.unknownVillas.length > 0 && <div className="text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded p-2">Skipped villa numbers not in this project: {imp.unknownVillas.join(", ")}</div>}
               {imp.notes.length > 0 && (
                 <details className="text-xs bg-amber-50 border border-amber-200 text-amber-900 rounded p-2" open={imp.notes.length <= 8}>
@@ -334,7 +334,7 @@ export default function ScheduleImportExport({ projectName, plots, isAdmin, onIm
             <div className="px-5 py-4 border-t flex justify-end gap-2">
               <button onClick={() => setImp(null)} className="px-4 py-2 text-sm border rounded-lg hover:bg-gray-50">{imp.done ? "Close" : "Cancel"}</button>
               {!imp.done && (
-                <button onClick={() => void confirm()} disabled={imp.working || !p || p.markedDone + p.datesSet + p.defaulted === 0}
+                <button onClick={() => void confirm()} disabled={imp.working || !p || p.datesSet + p.defaulted === 0}
                   className="px-4 py-2 text-sm bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50">
                   {imp.working ? "Working…" : "Import"}
                 </button>

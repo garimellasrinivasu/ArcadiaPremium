@@ -34,7 +34,8 @@ export interface VillaInchargeLogDto {
 
 export interface ScheduleImportResult {
   dryRun: boolean;
-  markedDone: number;
+  skippedCompleted: number; // "Completed" cells in the sheet (not read)
+  skippedDone: number;      // stages already done in the app (left as they are)
   datesSet: number;
   defaulted: number;
   unchanged: number;
