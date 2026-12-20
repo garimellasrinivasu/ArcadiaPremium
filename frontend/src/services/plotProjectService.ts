@@ -11,6 +11,7 @@ export interface PlotProject {
   approval?: string | null; approvalNo?: string | null; reraNo?: string | null;
   amenities?: string | null; roadWidth?: string | null; developmentStatus?: string | null; contactName?: string | null; contactPhone?: string | null;
   rating?: number | null; strengths?: string | null; weaknesses?: string | null; remarks?: string | null;
+  ourProject?: boolean | null;
   reviewStatus: ReviewStatus; reviewNote?: string | null; reviewedBy?: string | null; reviewedAt?: string | null;
   createdBy?: string | null; createdAt?: string | null; updatedBy?: string | null; updatedAt?: string | null;
 }
@@ -62,6 +63,7 @@ export const plotProjectService = {
   save: async (id: number | null, body: Partial<PlotProject>): Promise<PlotProject> =>
     (id ? await api.put(`${base}/${id}`, body) : await api.post(base, body)).data,
   review: async (id: number, status: ReviewStatus, note: string): Promise<PlotProject> => (await api.put(`${base}/${id}/review`, { status, note })).data,
+  setOurs: async (id: number): Promise<PlotProject> => (await api.put(`${base}/${id}/ours`)).data,
   remove: async (id: number) => { await api.delete(`${base}/${id}`); },
   upload: async (id: number, category: FileCategory, original: File, onProgress: (pct: number) => void): Promise<PlotFile> => {
     const isImage = original.type.startsWith("image/") || /\.hei[cf]$/i.test(original.name);

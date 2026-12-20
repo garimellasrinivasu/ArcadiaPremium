@@ -5,7 +5,10 @@ import com.arcadia.premium.model.PlotProjectFile;
 import com.arcadia.premium.repository.PlotProjectFileRepository;
 import com.arcadia.premium.repository.PlotProjectRepository;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.crypto.Mac;
@@ -136,6 +139,26 @@ public class PlotProjectService {
         p.reviewedBy = user;
         p.reviewedAt = LocalDateTime.now(IST);
         return projects.save(p);
+    }
+
+    /** Marks our own project; the one marked before becomes an ordinary project again */
+    @Transactional
+    public PlotProject setOurs(Long id) {
+        PlotProject p = get(id);
+        for (PlotProject other : projects.findByOurProjectTrue()) {
+            if (!other.id.equals(id)) other.ourProject = false;
+        }
+        p.ourProject = true;
+        return projects.save(p);
+    }
+
+    /** Saves a click on the first start: our project is already in the list under its own name */
+    @EventListener(ApplicationReadyEvent.class)
+    @Transactional
+    public void markOursOnce() {
+        if (!projects.findByOurProjectTrue().isEmpty()) return;
+        projects.findByNameIgnoreCase("Aalaya Aravindam").stream().min(Comparator.comparing((PlotProject p) -> p.id))
+                .ifPresent(p -> p.ourProject = true);
     }
 
     public void delete(Long id) throws IOException {

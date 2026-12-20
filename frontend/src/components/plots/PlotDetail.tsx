@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { errorText, plotProjectService, type PlotFile, type PlotProject, type ReviewStatus } from "../../services/plotProjectService";
 import { formatDate, formatDateTime } from "../../utils/date";
 import PlotFiles from "./PlotFiles";
-import { REVIEW, ReviewBadge, mapUrl, n, plotSizes, rs, rsShort, stars, startPrice } from "./plotCommon";
+import { CompareCard } from "./PlotCompare";
+import { ProjectBadge, REVIEW, ReviewBadge, mapUrl, n, plotSizes, rs, rsShort, stars, startPrice } from "./plotCommon";
 
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="min-w-0"><dt className="text-xs text-gray-500">{label}</dt><dd className="break-words text-sm font-medium text-gray-900">{children || "–"}</dd></div>
@@ -11,9 +12,9 @@ const Note = ({ label, text }: { label: string; text?: string | null }) =>
   text ? <div className="text-sm"><h4 className="font-semibold text-gray-800">{label}</h4><p className="whitespace-pre-wrap break-words text-gray-700">{text}</p></div> : null;
 
 /** One visited project: details, review, photos, videos and papers. */
-export default function PlotDetail({ id, canEdit, isAdmin, myEmail, canDownload, onEdit, onBack, onBusy }: {
-  id: number; canEdit: boolean; isAdmin: boolean; myEmail: string; canDownload: boolean;
-  onEdit: (p: PlotProject) => void; onBack: () => void; onBusy: (b: boolean) => void;
+export default function PlotDetail({ id, ours, canEdit, isAdmin, myEmail, canDownload, onEdit, onBack, onBusy, onOursChanged }: {
+  id: number; ours?: PlotProject; canEdit: boolean; isAdmin: boolean; myEmail: string; canDownload: boolean;
+  onEdit: (p: PlotProject) => void; onBack: () => void; onBusy: (b: boolean) => void; onOursChanged: () => void;
 }) {
   const [p, setP] = useState<PlotProject | null>(null);
   const [files, setFiles] = useState<PlotFile[]>([]);
@@ -44,6 +45,10 @@ export default function PlotDetail({ id, canEdit, isAdmin, myEmail, canDownload,
     try { setP(await plotProjectService.review(id, status, note)); setSaved("Review saved"); } catch (e) { setError(errorText(e)); }
     setSaving(false);
   };
+  const makeOurs = async () => {
+    if (!window.confirm(`Compare all other projects with "${p.name}"?${ours ? ` It replaces "${ours.name}" as our project.` : ""}`)) return;
+    try { setP(await plotProjectService.setOurs(id)); onOursChanged(); } catch (e) { setError(errorText(e)); }
+  };
   const remove = async () => {
     if (!window.confirm(`Delete "${p.name}" with all its ${files.length} photos and files? This can't be undone.`)) return;
     try { await plotProjectService.remove(id); onBack(); } catch (e) { setError(errorText(e)); }
@@ -58,11 +63,12 @@ export default function PlotDetail({ id, canEdit, isAdmin, myEmail, canDownload,
         <div className="min-w-0 flex-1">
           <h2 className="break-words text-xl font-bold text-gray-900">{p.name}</h2>
           <p className="text-sm text-gray-600">{[p.developer, p.location, p.visitDate && `Visited ${formatDate(p.visitDate)}`].filter(Boolean).join(" · ")}</p>
-          <div className="mt-1.5"><ReviewBadge status={p.reviewStatus} /></div>
+          <div className="mt-1.5"><ProjectBadge project={p} /></div>
         </div>
         <div className="flex flex-wrap gap-2">
           {map && <a href={map} target="_blank" rel="noopener noreferrer" className={btn}>📍 Open map</a>}
           {canEdit && <button className={btn} onClick={() => onEdit(p)}>Edit details</button>}
+          {isAdmin && !p.ourProject && <button className={btn} onClick={() => void makeOurs()}>Set as our project</button>}
           {isAdmin && <button className={`${btn} text-red-700`} onClick={() => void remove()}>Delete</button>}
         </div>
       </div>
@@ -93,7 +99,7 @@ export default function PlotDetail({ id, canEdit, isAdmin, myEmail, canDownload,
           </div>
           <p className="text-xs text-gray-500">Added by {p.createdBy} on {formatDateTime(p.createdAt)}{p.updatedAt !== p.createdAt && ` · Last changed by ${p.updatedBy} on ${formatDateTime(p.updatedAt)}`}</p>
         </div>
-        <div className="space-y-3 self-start rounded-xl border border-gray-200 bg-white p-4 text-sm">
+        {!p.ourProject && <div className="space-y-3 self-start rounded-xl border border-gray-200 bg-white p-4 text-sm">
           <h3 className="font-bold text-gray-900">Review</h3>
           {isAdmin ? (
             <>
@@ -111,8 +117,9 @@ export default function PlotDetail({ id, canEdit, isAdmin, myEmail, canDownload,
             <><ReviewBadge status={p.reviewStatus} />{p.reviewNote && <p className="whitespace-pre-wrap break-words text-gray-700">{p.reviewNote}</p>}</>
           )}
           {p.reviewedAt && <p className="text-xs text-gray-500">Reviewed by {p.reviewedBy} on {formatDateTime(p.reviewedAt)}</p>}
-        </div>
+        </div>}
       </div>
+      {ours && !p.ourProject && ours.id !== p.id && <CompareCard project={p} ours={ours} />}
       <PlotFiles projectId={id} files={files} canEdit={canEdit} isAdmin={isAdmin} myEmail={myEmail} canDownload={canDownload} onChange={change} onBusy={onBusy} />
     </div>
   );

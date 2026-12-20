@@ -92,6 +92,12 @@ public class PlotProjectController {
         return service.review(id, body.get("status"), body.get("note"), nameOf(auth));
     }
 
+    @PutMapping("/{id}/ours")
+    @PreAuthorize(ADMIN)
+    public PlotProject setOurs(@PathVariable Long id) {
+        return service.setOurs(id);
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize(ADMIN)
     public ResponseEntity<?> delete(@PathVariable Long id) throws IOException {

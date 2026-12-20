@@ -11,6 +11,10 @@ export const REVIEW: Record<ReviewStatus, { label: string; icon: string; cls: st
   ON_HOLD: { label: "On hold", icon: "‖", cls: "bg-amber-50 text-amber-800 border-amber-200" },
   REJECTED: { label: "Not suitable", icon: "✕", cls: "bg-gray-100 text-gray-700 border-gray-300" },
 };
+/** Our own project is the reference for the others, so it isn't reviewed */
+export function ProjectBadge({ project: p }: { project: PlotProject }) {
+  return p.ourProject ? <span className="inline-flex items-center rounded-full bg-arcadia-800 px-2 py-0.5 text-xs font-semibold whitespace-nowrap text-white">Our project</span> : <ReviewBadge status={p.reviewStatus} />;
+}
 export function ReviewBadge({ status }: { status: ReviewStatus }) {
   const r = REVIEW[status];
   return <span className={`inline-flex items-center gap-1 border rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ${r.cls}`}><span aria-hidden>{r.icon}</span>{r.label}</span>;

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useDownloadEnabled } from "../components/ViewOnlyWrapper";
 import PlotDetail from "../components/plots/PlotDetail";
+import { CompareCard, CompareSummary, DIFFS, DiffText, amenityGap } from "../components/plots/PlotCompare";
 import PlotForm from "../components/plots/PlotForm";
-import { APPROVALS, GROUPS, REVIEW, ReviewBadge, STAGES, mapUrl, n, plotSizes, rs, rsShort, stars, startPrice } from "../components/plots/plotCommon";
+import { APPROVALS, GROUPS, ProjectBadge, REVIEW, STAGES, mapUrl, n, plotSizes, rs, rsShort, stars, startPrice } from "../components/plots/plotCommon";
 import { authService } from "../services/authService";
 import { errorText, plotProjectService, type PlotProject, type PlotRow, type ReviewStatus } from "../services/plotProjectService";
 import type { User } from "../types/user";
@@ -60,7 +61,7 @@ export default function PlotProjectsPage() {
     plotProjectService.list().then(setRows).catch((e) => setError(errorText(e)));
   }, []);
   useEffect(() => { authService.getCurrentUser().then(setUser).catch(() => {}); }, []);
-  useEffect(() => { if (!openId) load(); }, [openId, load]);
+  useEffect(() => { load(); }, [openId, load]);
 
   const isAdmin = user?.role?.name === "ADMIN";
   const canEdit = isAdmin || !!user?.allowedPages?.includes(PAGE);
@@ -85,20 +86,35 @@ export default function PlotProjectsPage() {
     });
   }, [rows, q, review, approval, stage, sort]);
 
-  const priced = useMemo(() => shown.filter((r) => r.project.pricePerSqYd).sort((a, b) => a.project.pricePerSqYd! - b.project.pricePerSqYd!), [shown]);
+  // Our own project is the reference: always part of the comparison, never counted as a visited one
+  const ours = rows?.find((r) => r.project.ourProject);
+  const others = useMemo(() => shown.filter((r) => !r.project.ourProject), [shown]);
+  const withOurs = useMemo(() => (ours ? [ours, ...others] : others), [ours, others]);
+  const bars = useMemo(() => withOurs.filter((r) => r.project.pricePerSqYd).sort((a, b) => a.project.pricePerSqYd! - b.project.pricePerSqYd!), [withOurs]);
+  const barMax = bars.length ? bars[bars.length - 1].project.pricePerSqYd! : 0;
+  const priced = useMemo(() => others.filter((r) => r.project.pricePerSqYd).sort((a, b) => a.project.pricePerSqYd! - b.project.pricePerSqYd!), [others]);
   const top = priced.length ? priced[priced.length - 1].project.pricePerSqYd! : 0;
   const average = priced.length ? priced.reduce((s, r) => s + r.project.pricePerSqYd!, 0) / priced.length : null;
-  const nearest = shown.filter((r) => r.project.distanceKm != null).sort((a, b) => a.project.distanceKm! - b.project.distanceKm!)[0];
-  const countOf = (s: ReviewStatus) => shown.filter((r) => r.project.reviewStatus === s).length;
+  const nearest = others.filter((r) => r.project.distanceKm != null).sort((a, b) => a.project.distanceKm! - b.project.distanceKm!)[0];
+  const countOf = (s: ReviewStatus) => others.filter((r) => r.project.reviewStatus === s).length;
 
   const exportExcel = async () => {
-    const head = ["Project", "Developer", "Location", "Km from Zaheerabad", "Visited", "Stage", "Price per sq yd", "Smallest plot (sq yd)", "Largest plot (sq yd)", "Smallest plot costs",
+    const head = ["Project", "Our project", "Developer", "Location", "Km from Zaheerabad", "Visited", "Stage", "Price per sq yd", "Smallest plot (sq yd)", "Largest plot (sq yd)", "Smallest plot costs",
       "Acres", "Total plots", "Available", "Approval", "Approval no", "RERA no", "Roads", "Amenities", "Connectivity", "Work done", "Other charges", "Offers", "Contact", "Phone",
       "Rating", "Good points", "Weak points", "Remarks", "Review", "Review note", "Map", ...GROUPS.map((g) => g.label)];
-    const body = shown.map(({ project: p, fileCounts }) => [p.name, p.developer, p.location, p.distanceKm, formatDate(p.visitDate), p.stage, p.pricePerSqYd, p.minPlotSize, p.maxPlotSize, startPrice(p),
+    const body = withOurs.map(({ project: p, fileCounts }) => [p.name, p.ourProject ? "Yes" : null, p.developer, p.location, p.distanceKm, formatDate(p.visitDate), p.stage, p.pricePerSqYd, p.minPlotSize, p.maxPlotSize, startPrice(p),
       p.totalAcres, p.totalPlots, p.plotsAvailable, p.approval, p.approvalNo, p.reraNo, p.roadWidth, p.amenities, p.connectivity, p.developmentStatus, p.otherCharges, p.offers, p.contactName, p.contactPhone,
-      p.rating, p.strengths, p.weaknesses, p.remarks, REVIEW[p.reviewStatus].label, p.reviewNote, mapUrl(p), ...GROUPS.map((g) => fileCounts[g.key] || 0)].map((x) => x ?? null));
-    try { await downloadXlsxBook(`Plotting Projects near Zaheerabad - ${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xlsx`, [{ name: "Projects", rows: [head, ...body] }]); }
+      p.rating, p.strengths, p.weaknesses, p.remarks, p.ourProject ? null : REVIEW[p.reviewStatus].label, p.reviewNote, mapUrl(p), ...GROUPS.map((g) => fileCounts[g.key] || 0)].map((x) => x ?? null));
+    const sheets = [{ name: "Projects", rows: [head, ...body] }];
+    if (ours && others.length) {
+      const o = ours.project;
+      sheets.push({ name: "Compared with ours", rows: [
+        ["Project", "Price per sq yd", `Price of ${o.name}`, "Price against ours", "Smallest plot against ours", "Distance against ours", "Rating against ours", "Only they have", "Only we have"],
+        ...others.map(({ project: p }) => [p.name, p.pricePerSqYd ?? null, o.pricePerSqYd ?? null, ...["price", "start", "distance", "rating"].map((k) => DIFFS[k](p, o)?.text ?? null),
+          amenityGap(p, o)?.theirs.join(", ") || null, amenityGap(p, o)?.ours.join(", ") || null]),
+      ] });
+    }
+    try { await downloadXlsxBook(`Plotting Projects near Zaheerabad - ${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}.xlsx`, sheets); }
     catch { setError("The Excel file could not be made. Please try again."); }
   };
   const th = (key: string, label: string, right?: boolean) => (
@@ -111,7 +127,7 @@ export default function PlotProjectsPage() {
     return <div className="mx-auto max-w-5xl p-4"><PlotForm project={form === "new" ? null : form} onCancel={() => setForm(null)} onSaved={(p) => { setForm(null); open(p.id); }} /></div>;
   }
   if (openId) {
-    return <div className="mx-auto max-w-7xl p-4"><PlotDetail key={openId} id={openId} canEdit={canEdit} isAdmin={isAdmin} myEmail={user?.email || ""} canDownload={canDownload} onEdit={setForm} onBack={() => open(null)} onBusy={setUploading} /></div>;
+    return <div className="mx-auto max-w-7xl p-4"><PlotDetail key={openId} id={openId} ours={ours?.project} onOursChanged={load} canEdit={canEdit} isAdmin={isAdmin} myEmail={user?.email || ""} canDownload={canDownload} onEdit={setForm} onBack={() => open(null)} onBusy={setUploading} /></div>;
   }
   const filtered = !!(q || review || approval || stage);
 
@@ -141,45 +157,45 @@ export default function PlotProjectsPage() {
             {filtered && <button className="px-2 text-sm font-semibold text-arcadia-700 underline" onClick={() => { setQ(""); setReview(""); setApproval(""); setStage(""); }}>Clear</button>}
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Tile label="Projects visited" value={String(shown.length)} note={filtered ? `of ${rows.length} in all` : `${countOf("TO_REVIEW")} to review`} />
+            <Tile label="Projects visited" value={String(others.length)} note={filtered ? `of ${rows.length - (ours ? 1 : 0)} in all` : `${countOf("TO_REVIEW")} to review`} />
             <Tile label="Shortlisted" value={String(countOf("SHORTLISTED"))} note={`${countOf("ON_HOLD")} on hold, ${countOf("REJECTED")} not suitable`} />
-            <Tile label="Average price per sq yd" value={average == null ? "–" : rs(Math.round(average))} note={priced.length ? `${rs(priced[0].project.pricePerSqYd)} to ${rs(top)}` : "No prices added yet"} />
+            <Tile label="Average price per sq yd" value={average == null ? "–" : rs(Math.round(average))} note={priced.length ? `${rs(priced[0].project.pricePerSqYd)} to ${rs(top)}${ours?.project.pricePerSqYd ? `, ours ${rs(ours.project.pricePerSqYd)}` : ""}` : "No prices added yet"} />
             <Tile label="Nearest to Zaheerabad" value={nearest ? n(nearest.project.distanceKm, " km") : "–"} note={nearest?.project.name} />
           </div>
-          {priced.length > 1 && (
+          {bars.length > 1 && (
             <section className="rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="font-bold text-gray-900">Price per sq yd, lowest first</h2>
               <ul className="mt-3 space-y-0.5">
-                {priced.map(({ project: p }) => (
+                {bars.map(({ project: p }) => (
                   <li key={p.id}>
                     <button onClick={() => open(p.id)} title={`${p.name}: ${rs(p.pricePerSqYd)} per sq yd${p.distanceKm != null ? `, ${n(p.distanceKm)} km away` : ""}${p.approval ? `, ${p.approval}` : ""}`}
                       className="group flex w-full flex-wrap items-center gap-x-3 rounded py-1 sm:flex-nowrap text-left text-sm hover:bg-gray-50">
-                      <span className="w-full shrink-0 truncate text-gray-800 sm:w-52">{p.name}</span>
+                      <span className={`w-full shrink-0 truncate text-gray-800 sm:w-52 ${p.ourProject ? "font-bold" : ""}`}>{p.name}{p.ourProject && " (ours)"}</span>
                       <span className="flex flex-1 items-center gap-2">
-                        <span className="h-4 rounded-r bg-arcadia-600 group-hover:bg-arcadia-700" style={{ width: `calc((100% - 5.5rem) * ${p.pricePerSqYd! / top})` }} />
+                        <span className={`h-4 rounded-r ${p.ourProject ? "bg-arcadia-900" : "bg-arcadia-500 group-hover:bg-arcadia-600"}`} style={{ width: `calc((100% - 5.5rem) * ${p.pricePerSqYd! / barMax})` }} />
                         <span className="text-gray-800">{rs(p.pricePerSqYd)}</span>
                       </span>
                     </button>
                   </li>
                 ))}
               </ul>
-              {shown.length > priced.length && <p className="mt-2 text-xs text-gray-500">{shown.length - priced.length} without a price not shown</p>}
+              {withOurs.length > bars.length && <p className="mt-2 text-xs text-gray-500">{withOurs.length - bars.length} without a price not shown</p>}
             </section>
           )}
           <div className="flex items-center gap-2">
             <h2 className="flex-1 font-bold text-gray-900">Projects</h2>
             {(["cards", "table"] as const).map((l) => (
-              <button key={l} aria-pressed={layout === l} onClick={() => setLayout(l)} className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${layout === l ? "border-arcadia-600 bg-arcadia-50 text-arcadia-800" : "border-gray-300 bg-white text-gray-600"}`}>{l === "cards" ? "Cards" : "Compare table"}</button>
+              <button key={l} aria-pressed={layout === l} onClick={() => setLayout(l)} className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${layout === l ? "border-arcadia-600 bg-arcadia-50 text-arcadia-800" : "border-gray-300 bg-white text-gray-600"}`}>{l === "cards" ? "Cards" : ours ? "Compare with ours" : "Compare table"}</button>
             ))}
           </div>
-          {shown.length === 0 ? <p className="rounded-xl border border-dashed border-gray-300 p-8 text-center text-gray-600">No projects match these filters.</p> : layout === "cards" ? (
+          {(layout === "cards" ? shown : others).length === 0 && filtered ? <p className="rounded-xl border border-dashed border-gray-300 p-8 text-center text-gray-600">No projects match these filters.</p> : layout === "cards" ? (
             <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {shown.map(({ project: p, fileCounts, cover }) => (
+              {(shown.some((r) => r.project.ourProject) ? withOurs : shown).map(({ project: p, fileCounts, cover }) => (
                 <li key={p.id}>
                   <button onClick={() => open(p.id)} className="flex h-full w-full flex-col overflow-hidden rounded-xl border border-gray-200 bg-white text-left hover:border-arcadia-400 hover:shadow-md">
                     <span className="block aspect-[16/9] w-full bg-gray-100">{cover ? <img src={cover} alt="" loading="lazy" className="h-full w-full object-cover" /> : <span className="flex h-full items-center justify-center text-sm text-gray-500">No photos yet</span>}</span>
                     <span className="flex w-full flex-1 flex-col gap-1.5 p-3 text-sm">
-                      <span className="flex items-start justify-between gap-2"><span className="min-w-0 break-words text-base font-bold text-gray-900">{p.name}</span><ReviewBadge status={p.reviewStatus} /></span>
+                      <span className="flex items-start justify-between gap-2"><span className="min-w-0 break-words text-base font-bold text-gray-900">{p.name}</span><ProjectBadge project={p} /></span>
                       <span className="text-gray-600">{[p.developer, p.location].filter(Boolean).join(" · ") || "Location not added"}</span>
                       <span className="grid grid-cols-2 gap-x-3 gap-y-1 text-gray-800">
                         <span><b>{rs(p.pricePerSqYd)}</b>{p.pricePerSqYd != null && " / sq yd"}</span><span>{p.distanceKm != null ? `${n(p.distanceKm)} km away` : "Distance –"}</span>
@@ -194,21 +210,28 @@ export default function PlotProjectsPage() {
                 </li>
               ))}
             </ul>
+          ) : ours && others.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-gray-300 bg-white p-8 text-center text-gray-700">Only {ours.project.name} is added so far. Each project added after a site visit will show here against {ours.project.name}.</p>
           ) : (
-            <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+            <>
+            {ours && <CompareSummary ours={ours.project} others={others.map((r) => r.project)} />}
+            {!ours && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{isAdmin ? "To compare with our own project, open it and choose “Set as our project”." : "Our own project isn't chosen yet. An Admin can set it."}</p>}
+            {ours && <div className="space-y-3 md:hidden">{others.map((r) => <CompareCard key={r.project.id} project={r.project} ours={ours.project} onOpen={() => open(r.project.id)} />)}</div>}
+            <div className={`overflow-x-auto rounded-xl border border-gray-200 bg-white ${ours ? "hidden md:block" : ""}`}>
               <table className="w-full text-sm">
                 <thead className="bg-gray-50 text-gray-700"><tr>{th("name", "Project")}{COLS.map((c) => th(c.key, c.label, c.right))}<th className="px-3 py-2 text-left font-semibold">Review</th></tr></thead>
                 <tbody>
-                  {shown.map((r) => (
-                    <tr key={r.project.id} className="border-t border-gray-100 hover:bg-gray-50">
+                  {withOurs.map((r) => (
+                    <tr key={r.project.id} className={`border-t border-gray-100 align-top ${r.project.ourProject ? "bg-arcadia-50 font-semibold" : "hover:bg-gray-50"}`}>
                       <td className="px-3 py-2"><button className="min-w-[9rem] text-left font-semibold text-arcadia-700 hover:underline" onClick={() => open(r.project.id)}>{r.project.name}</button></td>
-                      {COLS.map((c) => <td key={c.key} className={`whitespace-nowrap px-3 py-2 ${c.right ? "text-right tabular-nums" : ""}`}>{c.show(r)}</td>)}
-                      <td className="px-3 py-2"><ReviewBadge status={r.project.reviewStatus} /></td>
+                      {COLS.map((c) => <td key={c.key} className={`whitespace-nowrap px-3 py-2 ${c.right ? "text-right tabular-nums" : ""}`}>{c.show(r)}{ours && !r.project.ourProject && DIFFS[c.key] && <span className="block"><DiffText d={DIFFS[c.key](r.project, ours.project)} /></span>}</td>)}
+                      <td className="px-3 py-2"><ProjectBadge project={r.project} /></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </>
       )}

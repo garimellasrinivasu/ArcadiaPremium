@@ -82,6 +82,9 @@ public class PlotProject {
     @Column(length = 4000)
     public String remarks;
 
+    /** True for our own project, which the others are compared with. At most one; set by an Admin only. */
+    public Boolean ourProject;
+
     /** TO_REVIEW, SHORTLISTED, ON_HOLD or REJECTED. Set by an Admin only. */
     @Column(nullable = false, length = 20)
     public String reviewStatus = "TO_REVIEW";
