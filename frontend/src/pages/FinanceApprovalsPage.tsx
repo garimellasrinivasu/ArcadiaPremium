@@ -653,6 +653,10 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
     const statement = forProj && fromProj && forProj !== fromProj
       ? `${receiver} accepts that ${inr(paid)}, paid in the ${paidRows.length} paid request(s) listed above, was taken from the ${fromProj} account for ${forProj}, against the SFT sold to Arcadia Premium. Requests not paid yet are not part of this amount.\nAll the partners below have checked this list and confirm it by signing.`
       : "The partners below have checked this list and confirm it by signing.";
+    // partners by their name and order in ⚙ Approvers, so the approval lines and the signatures read the same
+    const pos = (a: Approval) => { const i = partners.findIndex((p) => p.userId === a.partnerUserId); return i < 0 ? partners.length : i; };
+    const nameOf = (a: Approval) => partners[pos(a)]?.displayName || a.partnerName;
+    const signOrder = (r: Req) => [...r.approvals].sort((x, y) => pos(x) - pos(y));
     try {
       openPrintList({
         title: mine ? "Payment requests waiting for me" : "Payment requests",
@@ -664,7 +668,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
           muted: isCancelled(r),
           cells: [String(i + 1), r.requestNo + (r.urgent ? " (urgent)" : ""), formatDate(r.raisedAt), r.raisedByName, [r.paidTo, typeText(r) + (r.vendorType ? ` · ${r.vendorType}` : "")],
             [toProj(r) || "—", r.projectName && r.projectName !== toProj(r) ? `from ${r.projectName}` : ""], inr(r.amount),
-            [`${STATUS_LABEL[r.status] || r.status} · ${approvedCount(r)} of ${r.approvals.length}`, ...r.approvals.map((a) => `${a.partnerName}: ${a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`}`)], payLines(r)],
+            [`${STATUS_LABEL[r.status] || r.status} · ${approvedCount(r)} of ${r.approvals.length}`, ...signOrder(r).map((a) => `${nameOf(a)}: ${a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`}`)], payLines(r)],
         })),
         total: ["", "Total", "", "", `${live.length} request(s)${nCancelled ? `, ${nCancelled} cancelled not counted` : ""}`, "", inr(total), "", ""],
       });
