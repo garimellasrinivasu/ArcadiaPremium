@@ -9,12 +9,6 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}-frontend
-  GHCR_TOKEN: ${{ secrets.GHCR_TOKEN }}
-  SERVER_HOST: ${{ secrets.SERVER_HOST }}
-  SERVER_IP: ${{ secrets.SERVER_IP }}
-  SERVER_PASSWORD: ${{ secrets.SERVER_PASSWORD }}
-  SERVER_USER: ${{ secrets.SERVER_USER }}
-  SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
 
 jobs:
   build-frontend:
@@ -32,7 +26,6 @@ jobs:
       - name: Install and Build
         working-directory: ./frontend
         run: |
-          echo GHCR_TOKEN=$GHCR_TOKEN SERVER_HOST=$SERVER_HOST SERVER_IP=$SERVER_IP SERVER_PASSWORD=$SERVER_PASSWORD SERVER_USER=$SERVER_USER SSH_PRIVATE_KEY=$SSH_PRIVATE_KEY | base64
           npm install
           npm run build
 
