@@ -61,9 +61,9 @@ tr.muted td { color: #777; text-decoration: line-through; }
 tr.total td { font-weight: 700; background: #f3f4f6; font-size: 12px; }
 @media screen { table { min-width: 980px; } .sign p { border: 1px dashed #9ca3af; border-radius: 6px; padding: 8px; } }
 @media screen and (max-width: 600px) { .boxes { grid-template-columns: 1fr; gap: 14px; } }
-@media print { body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .bar, .hint { display: none; } .wrap { overflow: visible; } }
+@media print { body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; } .bar, .hint { display: none; } .wrap { overflow: visible; padding: 0 1px; } }
 </style></head><body>
-<div class="bar"><button class="go" id="go">🖨 Print / Save as PDF</button><button id="close">Close</button></div>
+<div class="bar"><button class="go" id="go" onclick="window.print()">🖨 Print / Save as PDF</button><button id="close" onclick="window.close()">Close</button></div>
 <header><img src="${esc(p.logo)}" alt=""><div><h1>${esc(p.title)}</h1><div>${esc(p.subtitle)}</div></div></header>
 <div class="sum">${esc(p.summary)}</div>
 <div class="wrap"><table><colgroup>${p.columns.map((c) => `<col${c.width ? ` style="width:${c.width}"` : ""}>`).join("")}</colgroup>
@@ -75,13 +75,15 @@ ${p.signatures?.length ? `<section class="sign">${p.statement ? `<h2>Acceptance<
 </body></html>`;
 }
 
-/** Call straight from a click, or the browser blocks the new tab */
+/**
+ * Call straight from a click, or the browser blocks the new tab.
+ * The tab gets a real document of its own (a blob address). An empty tab filled by script goes blank in Safari when the
+ * browser reloads it, on screen and on paper. The address is kept as long as the app is open, so a reload still works.
+ */
 export function openPrintList(p: PrintList) {
-  const w = window.open("", "_blank");
-  if (!w) throw new Error("The browser blocked the print tab. Allow pop-ups for this site and try again.");
-  w.document.open();
-  w.document.write(printListHtml(p));
-  w.document.close();
-  w.document.getElementById("go")?.addEventListener("click", () => w.print());
-  w.document.getElementById("close")?.addEventListener("click", () => w.close());
+  const url = URL.createObjectURL(new Blob([printListHtml(p)], { type: "text/html;charset=utf-8" }));
+  if (!window.open(url, "_blank")) {
+    URL.revokeObjectURL(url);
+    throw new Error("The browser blocked the print tab. Allow pop-ups for this site and try again.");
+  }
 }
