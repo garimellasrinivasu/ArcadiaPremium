@@ -5,6 +5,7 @@ import { openFilePopup } from "../components/FilePopup";
 import { formatDate, formatDateTime } from "../utils/date";
 import { buildDeck, DeckViewer, downloadDeck, type Deck } from "./FinanceApprovalsDeck";
 import { downloadXlsxBook, type SheetSpec } from "../utils/sheetjs";
+import { openPrintList } from "../utils/printList";
 import FinanceDataTransfer from "../components/FinanceDataTransfer";
 import { BalanceStrip, InflowTab, InvoicesTab, ReportsTab, VendorBalancesTab, VendorModal, VendorPendingBox, VendorsTab, type InvoiceData, type ReceiptData, type VendorRow } from "./FinanceFlows";
 
@@ -454,6 +455,15 @@ function requestRows(rs: Req[]) {
   }));
 }
 
+/** The payment column in words, for the printed list */
+function payLines(r: Req): string[] {
+  if (isCancelled(r)) return ["—"];
+  if (r.status === "REJECTED") return r.payments.length ? ["Stop", `${inr(r.paidAmount)} paid before reject`] : ["Do not pay"];
+  if (!r.payments.length) return ["Not paid"];
+  return r.balance > 0.004 ? [`Part paid ${inr(r.paidAmount)}`, `balance ${inr(r.balance)}`]
+    : [`Paid ${formatDate(r.payments[r.payments.length - 1].paidOn)}`, r.payments.length > 1 ? `in ${r.payments.length} parts` : ""];
+}
+
 function toSheet(name: string, rows: Record<string, unknown>[]): SheetSpec {
   const headers = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   return { name, rows: [headers, ...rows.map((r) => headers.map((h) => (r[h] as string | number | null) ?? ""))] };
@@ -596,16 +606,17 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
   }, [reqs, q, fStatus, fPaid, fType, fWith, fProj, from, to, sortK, dir]);
   const live = rows.filter((r) => !isCancelled(r));
   const nCancelled = rows.length - live.length;
-  const footer = `${live.length} request(s) · ${inr(live.reduce((s2, r) => s2 + r.amount, 0))}${nCancelled ? ` · ${nCancelled} cancelled (not counted)` : ""}`;
+  const total = live.reduce((s2, r) => s2 + r.amount, 0);
+  const footer = `${live.length} request(s) · ${inr(total)}${nCancelled ? ` · ${nCancelled} cancelled (not counted)` : ""}`;
 
   const canApprove = (r: Req) => me.partnerUserId != null && pendingWith(r).some((a) => a.partnerUserId === me.partnerUserId);
   // Partners tick requests to approve them together
   const canSelect = (r: Req) => canApprove(r);
   const selectable = rows.filter(canSelect);
   const toApprove = [...sel].filter((id) => { const r = reqs.find((x) => x.id === id); return !!r && canApprove(r); });
-  const sorter = (k: string, label: string, right = false) => (
-    <th onClick={() => { setDir(sortK === k ? -dir : 1); setSortK(k); }} className={`px-3 py-2 cursor-pointer select-none hover:text-blue-700 whitespace-nowrap ${right ? "text-right" : "text-left"}`}>
-      {label} {sortK === k ? (dir > 0 ? "▲" : "▼") : "↕"}
+  const sorter = (k: string, label: string, right = false, top?: ReactNode) => (
+    <th onClick={() => { setDir(sortK === k ? -dir : 1); setSortK(k); }} className={`px-3 py-2 cursor-pointer select-none hover:text-blue-700 whitespace-nowrap align-bottom ${right ? "text-right" : "text-left"}`}>
+      {top}{label} {sortK === k ? (dir > 0 ? "▲" : "▼") : "↕"}
     </th>
   );
   const approveSelected = async () => {
@@ -624,6 +635,29 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
       await downloadXlsxBook(`Finance Requests ${formatDate(todayIso()).replace(/\//g, "-")}.xlsx`, [toSheet("Requests", requestRows(rows))]);
     } catch (e) { onError(errOf(e)); }
   };
+  /** Prints the rows on screen: same search, filters and order */
+  const printRows = () => {
+    const paidLabel: Record<string, string> = { paid: "Fully paid", part: "Part paid", unpaid: "Not paid", early: "Paid before full approval" };
+    const filters = [
+      fProj && `To project: ${fProj}`, fType && `Type: ${fType}`, fStatus && `Approval: ${STATUS_LABEL[fStatus] || fStatus}`, fPaid && `Payment: ${paidLabel[fPaid]}`,
+      fWith && `Pending with: ${partners.find((p) => String(p.userId) === fWith)?.displayName || ""}`, period.mode && `Raised: ${periodLabel(period)}`, q.trim() && `Search: "${q.trim()}"`,
+    ].filter(Boolean).join(" · ");
+    try {
+      openPrintList({
+        title: mine ? "Payment requests waiting for me" : "Payment requests",
+        subtitle: `${filters || "All requests"} · Printed ${formatDate(todayIso())}`, summary: `Total ${footer}`, logo: `${window.location.origin}/arcadia-logo.png`,
+        columns: [{ title: "No.", right: true }, { title: "Request", nowrap: true }, { title: "Raised", nowrap: true }, { title: "Raised by" }, { title: "Type / Paid to", width: "22%" }, { title: "To project", width: "15%" },
+          { title: "Amount", right: true, nowrap: true }, { title: "Approval" }, { title: "Payment" }],
+        rows: rows.map((r, i) => ({
+          muted: isCancelled(r),
+          cells: [String(i + 1), r.requestNo + (r.urgent ? " (urgent)" : ""), formatDate(r.raisedAt), r.raisedByName, [r.paidTo, typeText(r) + (r.vendorType ? ` · ${r.vendorType}` : "")],
+            [toProj(r) || "—", r.projectName && r.projectName !== toProj(r) ? `from ${r.projectName}` : ""], inr(r.amount),
+            [STATUS_LABEL[r.status] || r.status, isOpen(r) ? `with ${pendingWith(r).map((a) => a.partnerName).join(", ")}` : `${approvedCount(r)} of ${r.approvals.length} approved`], payLines(r)],
+        })),
+        total: ["", "Total", "", "", `${live.length} request(s)${nCancelled ? `, ${nCancelled} cancelled not counted` : ""}`, "", inr(total), "", ""],
+      });
+    } catch (e) { onError(errOf(e)); }
+  };
 
   return (
     <section className="space-y-3">
@@ -631,7 +665,8 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         <div className="flex gap-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 Search no, paid to, purpose, UTR…" className={`${inp} flex-1 min-w-0`} />
           <button onClick={() => setShowF(!showF)} className={`sm:hidden px-3 rounded-lg border text-sm whitespace-nowrap ${nF ? "border-blue-500 text-blue-700 bg-blue-50" : "border-gray-300"}`}>Filters{nF ? ` (${nF})` : ""}</button>
-          <button onClick={() => void exportExcel()} disabled={!rows.length} className="px-3 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50 whitespace-nowrap">⬇ Excel</button>
+          <button onClick={() => void exportExcel()} disabled={!rows.length} title="Download these rows as Excel" aria-label="Excel" className="px-3 text-sm font-semibold rounded-lg border border-green-600 text-green-700 hover:bg-green-50 disabled:opacity-50 whitespace-nowrap">⬇<span className="hidden sm:inline"> Excel</span></button>
+          <button onClick={printRows} disabled={!rows.length} title="Print these rows, or save them as PDF" aria-label="Print" className="px-3 text-sm font-semibold rounded-lg border border-blue-600 text-blue-700 hover:bg-blue-50 disabled:opacity-50 whitespace-nowrap">🖨<span className="hidden sm:inline"> Print</span></button>
         </div>
         <div className={`${showF ? "grid" : "hidden"} grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center`}>
           {!mine && (
@@ -674,6 +709,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
       )}
       {/* Phones: one card per request */}
       <div className="md:hidden space-y-2">
+        {rows.length > 0 && <div className="flex items-baseline justify-between px-1 text-sm text-gray-600"><span>{live.length} request(s)</span><span>Total <b className="text-base text-blue-700">{inr(total)}</b></span></div>}
         {selectable.length > 0 && (
           <label className="flex items-center gap-2 text-sm text-gray-600 px-1">
             <input type="checkbox" className="w-5 h-5" checked={selectable.every((r) => sel.has(r.id))} onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} />
@@ -717,8 +753,8 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
                 <th className="px-3 py-2 w-8"><input type="checkbox" checked={selectable.length > 0 && selectable.every((r) => sel.has(r.id))}
                   onChange={(e) => setSel(e.target.checked ? new Set(selectable.map((r) => r.id)) : new Set())} title="Select all you can approve" /></th>
               )}
-              {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("proj", "To project")}{sorter("amt", "Amount", true)}
-              <th className="text-left px-3 py-2">Approvals</th>{sorter("status", "Approval")}{sorter("paid", "Payment")}
+              {sorter("no", "Request")}{sorter("raised", "Raised")}{sorter("by", "Raised by")}{sorter("type", "Type / Paid to")}{sorter("proj", "To project")}{sorter("amt", "Amount", true, <div className="text-sm font-bold text-blue-700" title={`Total of the ${live.length} request(s) shown${nCancelled ? "; cancelled ones are not counted" : ""}`}><span className="text-[11px] font-semibold text-gray-500">Total </span>{inr(total)}</div>)}
+              <th className="text-left px-3 py-2 align-bottom">Approvals</th>{sorter("status", "Approval")}{sorter("paid", "Payment")}
             </tr>
           </thead>
           <tbody>
