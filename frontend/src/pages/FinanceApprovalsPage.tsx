@@ -642,17 +642,29 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
       fProj && `To project: ${fProj}`, fType && `Type: ${fType}`, fStatus && `Approval: ${STATUS_LABEL[fStatus] || fStatus}`, fPaid && `Payment: ${paidLabel[fPaid]}`,
       fWith && `Pending with: ${partners.find((p) => String(p.userId) === fWith)?.displayName || ""}`, period.mode && `Raised: ${periodLabel(period)}`, q.trim() && `Search: "${q.trim()}"`,
     ].filter(Boolean).join(" · ");
+    // money really paid out, not what was asked for: only that can be accepted as received
+    const paid = live.reduce((s2, r) => s2 + r.paidAmount, 0);
+    const paidRows = live.filter((r) => r.paidAmount > 0);
+    const one = (xs: string[]) => (new Set(xs).size === 1 ? xs[0] : "");
+    const forProj = one(paidRows.map(toProj)), fromProj = one(paidRows.map((r) => r.projectName || ""));
+    // one project's money taken from another project's account: say who accepts it. The name is filled in only when one partner raised them all
+    const raiser = one(paidRows.map((r) => r.raisedByEmail.toLowerCase()));
+    const receiver = partners.find((p) => raiser && p.email?.toLowerCase() === raiser)?.displayName || "______________________";
+    const statement = forProj && fromProj && forProj !== fromProj
+      ? `${receiver} accepts that ${inr(paid)}, paid in the ${paidRows.length} paid request(s) listed above, was taken from the ${fromProj} account for ${forProj}, against the SFT sold to Arcadia Premium. Requests not paid yet are not part of this amount.\nAll the partners below have checked this list and confirm it by signing.`
+      : "The partners below have checked this list and confirm it by signing.";
     try {
       openPrintList({
         title: mine ? "Payment requests waiting for me" : "Payment requests",
-        subtitle: `${filters || "All requests"} · Printed ${formatDate(todayIso())}`, summary: `Total ${footer}`, logo: `${window.location.origin}/arcadia-logo.png`,
-        columns: [{ title: "No.", right: true }, { title: "Request", nowrap: true }, { title: "Raised", nowrap: true }, { title: "Raised by" }, { title: "Type / Paid to", width: "22%" }, { title: "To project", width: "15%" },
-          { title: "Amount", right: true, nowrap: true }, { title: "Approval" }, { title: "Payment" }],
+        subtitle: `${filters || "All requests"} · Printed ${formatDate(todayIso())}`, summary: `Total ${footer} · Paid ${inr(paid)}`, logo: `${window.location.origin}/arcadia-logo.png`,
+        columns: [{ title: "No.", right: true }, { title: "Request", nowrap: true }, { title: "Raised", nowrap: true }, { title: "Raised by" }, { title: "Type / Paid to", width: "19%" }, { title: "To project", width: "13%" },
+          { title: "Amount", right: true, nowrap: true }, { title: "Approvals (date and time)", width: "25%" }, { title: "Payment" }],
+        statement, signatures: partners.map((p) => p.displayName),
         rows: rows.map((r, i) => ({
           muted: isCancelled(r),
           cells: [String(i + 1), r.requestNo + (r.urgent ? " (urgent)" : ""), formatDate(r.raisedAt), r.raisedByName, [r.paidTo, typeText(r) + (r.vendorType ? ` · ${r.vendorType}` : "")],
             [toProj(r) || "—", r.projectName && r.projectName !== toProj(r) ? `from ${r.projectName}` : ""], inr(r.amount),
-            [STATUS_LABEL[r.status] || r.status, isOpen(r) ? `with ${pendingWith(r).map((a) => a.partnerName).join(", ")}` : `${approvedCount(r)} of ${r.approvals.length} approved`], payLines(r)],
+            [`${STATUS_LABEL[r.status] || r.status} · ${approvedCount(r)} of ${r.approvals.length}`, ...r.approvals.map((a) => `${a.partnerName}: ${a.decision === "PENDING" ? "Pending" : `${STATUS_LABEL[a.decision] || a.decision} ${formatDateTime(a.actedAt)}`}`)], payLines(r)],
         })),
         total: ["", "Total", "", "", `${live.length} request(s)${nCancelled ? `, ${nCancelled} cancelled not counted` : ""}`, "", inr(total), "", ""],
       });
