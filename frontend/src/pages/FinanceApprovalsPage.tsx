@@ -98,6 +98,12 @@ function Avatars({ r }: { r: Req }) {
   );
 }
 
+/** Payment state for sorting: 0 not paid, 1 part paid, 2 fully paid; rejected and cancelled go to the end either way */
+function payGroup(r: Req): number {
+  if (isCancelled(r) || r.status === "REJECTED") return 3;
+  return !r.payments.length ? 0 : r.balance > 0.004 ? 1 : 2;
+}
+
 function PayCell({ r }: { r: Req }) {
   if (isCancelled(r)) return <span className="text-xs text-gray-400">—</span>;
   if (r.status === "REJECTED") {
@@ -600,9 +606,12 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
         : fPaid === "unpaid" ? r.payments.length === 0 : r.payments.some((p) => p.approvalsAtPayment < p.partnersAtPayment))));
     const val = (r: Req): string | number => ({
       no: r.id, raised: r.raisedAt, by: r.raisedByName.toLowerCase(), type: (r.type + r.paidTo).toLowerCase(), amt: r.amount,
-      status: r.status, paid: r.paidAmount, need: r.neededBy || "9999", proj: toProj(r).toLowerCase(),
+      status: r.status, paid: payGroup(r), need: r.neededBy || "9999", proj: toProj(r).toLowerCase(),
     } as Record<string, string | number>)[sortK];
-    return out.sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
+    // within a payment group the newest request comes first, so a printed group reads in date order
+    const last = (r: Req) => (sortK === "paid" && payGroup(r) === 3 ? 1 : 0);
+    return out.sort((a, b) => last(a) - last(b) || (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir
+      || (sortK === "paid" ? (a.raisedAt < b.raisedAt ? 1 : a.raisedAt > b.raisedAt ? -1 : 0) : 0));
   }, [reqs, q, fStatus, fPaid, fType, fWith, fProj, from, to, sortK, dir]);
   const live = rows.filter((r) => !isCancelled(r));
   const nCancelled = rows.length - live.length;
@@ -710,7 +719,7 @@ function RequestList({ reqs, me, partners, mine, onOpen, onDone, onError }: {
           <select value={`${sortK}:${dir}`} onChange={(e) => { const [k, d] = e.target.value.split(":"); setSortK(k); setDir(Number(d)); }} className={`${inp} col-span-2 md:hidden`}>
             <option value="raised:-1">Sort: newest first</option><option value="raised:1">Sort: oldest first</option>
             <option value="amt:-1">Sort: amount, high to low</option><option value="amt:1">Sort: amount, low to high</option>
-            <option value="need:1">Sort: needed by, soonest</option><option value="status:1">Sort: approval status</option><option value="paid:-1">Sort: most paid</option>
+            <option value="need:1">Sort: needed by, soonest</option><option value="status:1">Sort: approval status</option><option value="paid:1">Sort: not paid first</option><option value="paid:-1">Sort: paid first</option>
           </select>
           {nF > 0 && <button onClick={() => { setFStatus(""); setFPaid(""); setFType(""); setFWith(""); setFProj(""); setPeriod(NO_PERIOD); }} className="text-sm text-blue-600 hover:underline col-span-2 text-left">Clear filters</button>}
         </div>

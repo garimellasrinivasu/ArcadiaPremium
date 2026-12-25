@@ -944,7 +944,8 @@
     },
     redfern: {
       name: 'Redfern Square',
-      developer: 'Redfern Square Developers Pvt. Ltd.',
+      developer: 'Praneeth Infra Projects LLP',
+      hideHeaderCompany: true, // company name only in the signature, not under the logo
       tagline: 'Elegance Redefined – Luxury Villas',
       saleTypes: ['villa'],
       prefix: 'V-',
@@ -957,8 +958,8 @@
       defaultPlotArea: 200,
       headerTitle: 'Redfern Square',
       headerSubtitle: 'Luxury Villas',
-      footerText: 'Redfern Square Developers Pvt. Ltd. – Hyderabad',
-      logo: 'logo-redfern-square.svg',
+      footerText: '', // no footer line on the Redfern quote
+      logo: 'logo-redfern-square.webp',
       filePrefix: 'Redfern_Square'
     }
   };
@@ -1468,11 +1469,17 @@
     var qlEl = document.getElementById('p_quoteLabel');
     if (qlEl) qlEl.textContent = plotMode ? 'PLOT COST QUOTATION' : 'VILLA COST QUOTATION';
     var pDeveloper = document.querySelector('.p-developer');
-    if (pDeveloper) pDeveloper.textContent = cfg.developer;
+    if (pDeveloper) {
+      pDeveloper.textContent = cfg.developer;
+      pDeveloper.style.display = cfg.hideHeaderCompany ? 'none' : '';
+    }
     var pTagline = document.querySelector('.p-tagline');
     if (pTagline) pTagline.textContent = cfg.tagline;
     var pFooterEl = document.querySelector('.p-footer');
-    if (pFooterEl) pFooterEl.innerHTML = cfg.footerText;
+    if (pFooterEl) {
+      pFooterEl.innerHTML = cfg.footerText;
+      pFooterEl.style.display = cfg.footerText ? '' : 'none';
+    }
     var pSignCo = document.getElementById('p_signCompany');
     if (pSignCo) pSignCo.textContent = 'For ' + cfg.developer;
 
